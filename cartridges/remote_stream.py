@@ -81,13 +81,14 @@ class StreamSettings:
     def from_game(cls, game):
         string = shared.schema.get_string
         integer = shared.schema.get_int
+        video = game_video(game)
         return cls(
             string("remote-host").strip(), string("remote-client").strip(),
             string("remote-wake-command").strip(), string("remote-ssh-host").strip(),
             string("remote-readiness-check").strip(), shared.schema.get_boolean("remote-tuya-enabled"),
             string("remote-tuya-endpoint").strip(), string("remote-tuya-device").strip(),
-            string("remote-tuya-switch").strip(), string("remote-resolution"),
-            integer("remote-fps"), integer("remote-bitrate"), string("remote-codec"),
+            string("remote-tuya-switch").strip(), video["resolution"],
+            video["fps"], video["bitrate"], video["codec"],
             game.remote_app, game.name,
             "io.github.alexisrocca.CartuchosHomeLab.Game",
             game.remote_selection, game.remote_status, game.remote_relative_mouse,
@@ -95,7 +96,33 @@ class StreamSettings:
         )
 
 
+RESOLUTIONS = ("720", "1080", "1440", "4K")
+CODECS = ("auto", "H.264", "HEVC", "AV1")
+FPS_RANGE = (30, 240)
+BITRATE_RANGE = (1000, 150000)
+
+
+def game_video(game):
+    """Resolución, códec, FPS y bitrate del juego; lo que no tenga propio sale
+    del valor por omisión del esquema."""
+    schema = shared.schema
+    resolution = getattr(game, "remote_resolution", "")
+    codec = getattr(game, "remote_codec", "")
+    fps = getattr(game, "remote_fps", 0)
+    bitrate = getattr(game, "remote_bitrate", 0)
+    return {
+        "resolution": resolution if resolution in RESOLUTIONS else schema.get_string("remote-resolution"),
+        "codec": codec if codec in CODECS else schema.get_string("remote-codec"),
+        "fps": fps if type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1]
+        else schema.get_int("remote-fps"),
+        "bitrate": bitrate if type(bitrate) is int and BITRATE_RANGE[0] <= bitrate <= BITRATE_RANGE[1]
+        else schema.get_int("remote-bitrate"),
+    }
+
+
 def wolf_destination(config, game_id):
+    """Ruta de Wolf para el juego según wolf-pilot.json (puerto y app). La
+    resolución, los FPS, el bitrate, el códec y el mouse son del juego."""
     path = shared.data_dir / "wolf-pilot.json"
     if not game_id or not path.is_file():
         return None
@@ -104,19 +131,17 @@ def wolf_destination(config, game_id):
         route = pilot["games"].get(game_id)
         if route is None:
             return None
-        port, app, fps = pilot["port"], route["app"], route.get("fps", config.fps)
-        mouse = route.get("relative_mouse", True)
+        port, app = pilot["port"], route["app"]
         check = pilot.get("readiness_check", "")
         if (type(port) is not int or not 1 <= port <= 65535
                 or not isinstance(app, str) or not app.strip() or not app.isprintable()
-                or type(fps) is not int or not 1 <= fps <= 240
-                or type(mouse) is not bool or not isinstance(check, str)):
-            raise ValueError("invalid port, app, frame rate, mouse mode or readiness check")
+                or not isinstance(check, str)):
+            raise ValueError("invalid port, app or readiness check")
     except (OSError, AttributeError, KeyError, TypeError, ValueError) as error:
         raise RuntimeError(_("Invalid Wolf pilot configuration.")) from error
     kind, _sep, target = game_id.partition(":")
-    return replace(config, app=app, port=port, fps=fps,
-                   selection="", status_channel="", relative_mouse=mouse,
+    return replace(config, app=app, port=port,
+                   selection="", status_channel="",
                    wolf_target=target if kind == "steam" and target.isdigit() else "",
                    wolf_ready_check=check)
 

@@ -32,6 +32,7 @@ from cartridges import shared
 from cartridges.errors.friendly_error import FriendlyError
 from cartridges.game import Game
 from cartridges.game_cover import GameCover
+from cartridges.remote_stream import BITRATE_RANGE, CODECS, FPS_RANGE, RESOLUTIONS, game_video
 from cartridges.store.managers.cover_manager import CoverManager
 from cartridges.store.managers.sgdb_manager import SgdbManager
 from cartridges.utils.create_dialog import create_dialog
@@ -100,6 +101,26 @@ class DetailsDialog(Adw.Dialog):
         group = self.executable.get_ancestor(Adw.PreferencesGroup)
         for row in (self.remote_app, self.remote_selection, self.remote_status, self.remote_relative_mouse):
             group.add(row)
+
+        # Transmisión de este juego: muestra lo que usaría (lo propio o el valor
+        # por omisión) y al aplicar queda guardado en el juego.
+        video = game_video(game)
+        self.remote_resolution = Adw.ComboRow(
+            title=_("Resolution"), model=Gtk.StringList.new(list(RESOLUTIONS)))
+        self.remote_resolution.set_selected(RESOLUTIONS.index(video["resolution"]))
+        self.remote_codec = Adw.ComboRow(
+            title=_("Video codec"), model=Gtk.StringList.new(list(CODECS)))
+        self.remote_codec.set_selected(CODECS.index(video["codec"]))
+        self.remote_fps = Adw.SpinRow.new_with_range(*FPS_RANGE, 1)
+        self.remote_fps.set_title(_("Frames per second"))
+        self.remote_fps.set_value(video["fps"])
+        self.remote_bitrate = Adw.SpinRow.new_with_range(*BITRATE_RANGE, 1000)
+        self.remote_bitrate.set_title(_("Bitrate (kbps)"))
+        self.remote_bitrate.set_value(video["bitrate"])
+        streaming = Adw.PreferencesGroup(title=_("Streaming"))
+        for row in (self.remote_resolution, self.remote_codec, self.remote_fps, self.remote_bitrate):
+            streaming.add(row)
+        group.get_ancestor(Adw.PreferencesPage).add(streaming)
 
         image_filter = Gtk.FileFilter(name=_("Images"))
 
@@ -251,6 +272,10 @@ class DetailsDialog(Adw.Dialog):
         self.game.remote_selection = self.remote_selection.get_text().strip()
         self.game.remote_status = self.remote_status.get_text().strip()
         self.game.remote_relative_mouse = self.remote_relative_mouse.get_active()
+        self.game.remote_resolution = RESOLUTIONS[self.remote_resolution.get_selected()]
+        self.game.remote_codec = CODECS[self.remote_codec.get_selected()]
+        self.game.remote_fps = round(self.remote_fps.get_value())
+        self.game.remote_bitrate = round(self.remote_bitrate.get_value())
 
         if self.game.game_id in shared.win.game_covers.keys():
             shared.win.game_covers[self.game.game_id].animation = None

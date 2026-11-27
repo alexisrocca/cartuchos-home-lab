@@ -52,6 +52,11 @@ class Game(Gtk.Box):
     remote_selection: str = ""
     remote_status: str = ""
     remote_relative_mouse: bool = False
+    # Transmisión por juego; vacío o 0 usa el valor por omisión del esquema.
+    remote_resolution: str = ""
+    remote_codec: str = ""
+    remote_fps: int = 0
+    remote_bitrate: int = 0
 
     loading: int = 0
     filtered: bool = False

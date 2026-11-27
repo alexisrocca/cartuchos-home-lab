@@ -52,6 +52,7 @@ class CartridgesPreferences(Adw.PreferencesDialog):
     __gtype_name__ = "CartridgesPreferences"
 
     general_page: Adw.PreferencesPage = Gtk.Template.Child()
+    behavior_group: Adw.PreferencesGroup = Gtk.Template.Child()
     import_page: Adw.PreferencesPage = Gtk.Template.Child()
     sgdb_page: Adw.PreferencesPage = Gtk.Template.Child()
 
@@ -179,30 +180,10 @@ class CartridgesPreferences(Adw.PreferencesDialog):
         save.connect("activated", self.save_tuya, client, secret)
         power.add(save)
         page.add(power)
-        video = Adw.PreferencesGroup(title=_("Streaming"))
-        for key, title, options in (
-            ("remote-resolution", _("Resolution"), ["720", "1080", "1440", "4K"]),
-            ("remote-codec", _("Video codec"), ["auto", "H.264", "HEVC", "AV1"]),
-        ):
-            row = Adw.ComboRow(title=title, model=Gtk.StringList.new(options))
-            row.set_selected(options.index(shared.schema.get_string(key)))
-            row.connect("notify::selected", lambda widget, _, key=key, options=options:
-                        shared.schema.set_string(key, options[widget.get_selected()]))
-            video.add(row)
-        for key, title, minimum, maximum, step in (
-            ("remote-fps", _("Frames per second"), 30, 120, 1),
-            ("remote-bitrate", _("Bitrate (kbps)"), 1000, 150000, 1000),
-        ):
-            row = Adw.SpinRow.new_with_range(minimum, maximum, step)
-            row.set_title(title)
-            row.set_value(shared.schema.get_int(key))
-            row.connect("notify::value", lambda widget, _, key=key:
-                        shared.schema.set_int(key, round(widget.get_value())))
-            video.add(row)
+        # Resolución, códec, FPS y bitrate se configuran en cada juego.
         fullscreen = Adw.SwitchRow(title=_("Open Cartridges in fullscreen"))
         shared.schema.bind("remote-fullscreen", fullscreen, "active", Gio.SettingsBindFlags.DEFAULT)
-        video.add(fullscreen)
-        page.add(video)
+        self.behavior_group.add(fullscreen)
         self.add(page)
 
 
