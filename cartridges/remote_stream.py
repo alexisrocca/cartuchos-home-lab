@@ -71,6 +71,11 @@ class StreamSettings:
     relative_mouse: bool
     catalog_id: str = ""
     catalog_game_id: str = ""
+    port: int = 47989
+    # Ruta de Wolf: cada juego es una app propia y el seguimiento lo hace
+    # wolf-game en el Home Lab (wolf_ready_check), no la selección de Hermes.
+    wolf_target: str = ""
+    wolf_ready_check: str = ""
 
     @classmethod
     def from_game(cls, game):
@@ -88,6 +93,37 @@ class StreamSettings:
             game.remote_selection, game.remote_status, game.remote_relative_mouse,
             getattr(game, "remote_catalog_id", ""), getattr(game, "remote_catalog_game_id", ""),
         )
+
+
+def wolf_destination(config, game_id):
+    path = shared.data_dir / "wolf-pilot.json"
+    if not game_id or not path.is_file():
+        return None
+    try:
+        pilot = json.loads(path.read_text())
+        route = pilot["games"].get(game_id)
+        if route is None:
+            return None
+        port, app, fps = pilot["port"], route["app"], route.get("fps", config.fps)
+        mouse = route.get("relative_mouse", True)
+        check = pilot.get("readiness_check", "")
+        if (type(port) is not int or not 1 <= port <= 65535
+                or not isinstance(app, str) or not app.strip() or not app.isprintable()
+                or type(fps) is not int or not 1 <= fps <= 240
+                or type(mouse) is not bool or not isinstance(check, str)):
+            raise ValueError("invalid port, app, frame rate, mouse mode or readiness check")
+    except (OSError, AttributeError, KeyError, TypeError, ValueError) as error:
+        raise RuntimeError(_("Invalid Wolf pilot configuration.")) from error
+    kind, _sep, target = game_id.partition(":")
+    return replace(config, app=app, port=port, fps=fps,
+                   selection="", status_channel="", relative_mouse=mouse,
+                   wolf_target=target if kind == "steam" and target.isdigit() else "",
+                   wolf_ready_check=check)
+
+
+def stream_authority(host, port):
+    authority = f"[{host}]" if ":" in host else host
+    return authority if port == 47989 else f"{authority}:{port}"
 
 
 def catalog_key(destination, game_id):
@@ -115,10 +151,10 @@ class RemoteStream:
     def ready(self):
         host = self.settings.host
         authority = f"[{host}]" if ":" in host else host
-        url = urlunsplit(("http", f"{authority}:47989", "/serverinfo", "", ""))
+        url = urlunsplit(("http", f"{authority}:{self.settings.port}", "/serverinfo", "", ""))
         try:
             with urlopen(url, timeout=2) as response:
-                return b"<currentgame>" in response.read(16384)
+                return b"<currentgame>" in response.read(131072)
         except OSError:
             return False
 
@@ -234,6 +270,13 @@ class RemoteStream:
             or config.catalog_id != catalog_key(config.ssh_host, catalog_game_id)
         ):
             raise RuntimeError(_("Import the game again from the configured Home Lab."))
+        wolf = wolf_destination(config, catalog_game_id or config.selection)
+        if wolf is not None:
+            self.settings = wolf
+            self.wait_for_host(emit)
+            if not self.cancelled.is_set():
+                self.stream(emit, wolf)
+            return
         self.wait_for_host(emit)
         if self.cancelled.is_set():
             return
@@ -279,6 +322,9 @@ class RemoteStream:
             is_steam = config.selection.startswith("steam:")
             if is_steam:
                 environment["HESTIA_GAME_TARGET"] = config.selection.partition(":")[2]
+            if config.wolf_target and config.wolf_ready_check:
+                environment["HESTIA_GAME_READY_CHECK"] = os.path.expanduser(config.wolf_ready_check)
+                environment["HESTIA_GAME_TARGET"] = config.wolf_target
             if config.status_channel:
                 environment["HESTIA_LAUNCHER_STATUS"] = config.status_channel
             args = [
@@ -291,7 +337,7 @@ class RemoteStream:
                 args.append("--no-absolute-mouse")
             elif is_steam:
                 args.append("--absolute-mouse")
-            args.extend(["stream", config.host, config.app])
+            args.extend(["stream", stream_authority(config.host, config.port), config.app])
             command, env = host_command(args, environment)
             emit("prepare")
             self.monitor(command, env, marker, emit)
