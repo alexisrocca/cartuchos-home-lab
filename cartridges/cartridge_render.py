@@ -195,11 +195,20 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
 
     # Frente: se dibuja plano en una textura (una vez por juego) y en
     # perspectiva solo se pone esa textura. Recortes y sombras bajo una
-    # transformación 3D dejaban costuras horizontales en la GPU. El oscurecido
-    # va por fuera, sobre lo ya proyectado.
+    # transformación 3D dejaban costuras horizontales en la GPU.
     front = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
-    if pose.dim > 0.001:
-        snapshot.push_color_matrix(*dim_matrix(pose.dim))
+    dimmed = pose.dim > 0.001
+    if dimmed:
+        # Oscurecer = la silueta del frente en un color oscuro y la textura
+        # encima con opacidad: mismo color que la matriz de antes, sin pasar
+        # por una imagen intermedia (que en repintados parciales se corría).
+        builder = Gsk.PathBuilder.new()
+        builder.move_to(*projected_front[0])
+        for vertex in projected_front[1:]:
+            builder.line_to(*vertex)
+        builder.close()
+        snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(.024, .03, .05))
+        snapshot.push_opacity(1 - pose.dim)
     snapshot.save()
     # El frente es un rectángulo plano: en vez de la transformación 3D se usa
     # la homografía equivalente, que lleva el plano z=0 del cartucho al z=0 de
@@ -216,7 +225,7 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
     snapshot.restore()
-    if pose.dim > 0.001:
+    if dimmed:
         snapshot.pop()
     return bounds
 
@@ -254,16 +263,6 @@ def solve(rows: list, values: list) -> list:
     for r in range(n - 1, -1, -1):
         result[r] = (m[r][n] - sum(m[r][k] * result[k] for k in range(r + 1, n))) / m[r][r]
     return result
-
-
-def dim_matrix(dim: float) -> tuple[Graphene.Matrix, Graphene.Vec4]:
-    """Oscurece el color sin tocar la transparencia (las esquinas redondeadas)."""
-    keep = 1 - dim
-    matrix = Graphene.Matrix()
-    matrix.init_from_float([keep, 0, 0, 0, 0, keep, 0, 0, 0, 0, keep, 0, 0, 0, 0, 1])
-    offset = Graphene.Vec4()
-    offset.init(.024 * dim, .03 * dim, .05 * dim, 0)
-    return matrix, offset
 
 
 def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
