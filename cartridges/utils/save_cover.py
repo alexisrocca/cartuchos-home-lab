@@ -70,7 +70,7 @@ def convert_cover(
                     image = image.convert("RGBA")
 
                 tmp_path = Path(Gio.File.new_tmp("XXXXXX.tiff")[0].get_path())
-                (image.resize(shared.image_size) if resize else image).save(
+                (image.resize(shared.image_size, Image.Resampling.LANCZOS) if resize else image).save(
                     tmp_path,
                     compression="tiff_adobe_deflate"
                     if shared.schema.get_boolean("high-quality-images")

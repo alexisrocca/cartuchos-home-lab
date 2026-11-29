@@ -74,7 +74,9 @@ try:
 except AttributeError:  # If shared.py is imported by the search provider
     pass
 else:
-    image_size = (200 * scale_factor, 300 * scale_factor)
+    # Covers are shown large in the carousel, not only in the old grid: keep
+    # them at 300x450 per scale unit (600x900 on a 2x screen, Steam's size).
+    image_size = (300 * scale_factor, 450 * scale_factor)
 
 # pylint: disable=invalid-name
 win = None
