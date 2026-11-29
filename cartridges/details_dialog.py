@@ -31,6 +31,7 @@ from PIL import Image, UnidentifiedImageError
 from cartridges import shared
 from cartridges.errors.friendly_error import FriendlyError
 from cartridges.game import Game
+from cartridges.cover_picker import CoverPicker
 from cartridges.game_cover import GameCover
 from cartridges.remote_stream import (
     AUDIO_CONFIGS, BITRATE_RANGE, CODECS, DISPLAY_MODES, FPS_RANGE, RESOLUTIONS, game_video,
@@ -48,6 +49,7 @@ class DetailsDialog(Adw.Dialog):
     cover_overlay: Gtk.Overlay = Gtk.Template.Child()
     cover: Gtk.Picture = Gtk.Template.Child()
     cover_button_edit: Gtk.Button = Gtk.Template.Child()
+    cover_button_search: Gtk.Button = Gtk.Template.Child()
     cover_button_delete_revealer: Gtk.Revealer = Gtk.Template.Child()
     cover_button_delete: Gtk.Button = Gtk.Template.Child()
     spinner: Adw.Spinner = Gtk.Template.Child()
@@ -201,6 +203,7 @@ class DetailsDialog(Adw.Dialog):
 
         self.cover_button_delete.connect("clicked", self.delete_pixbuf)
         self.cover_button_edit.connect("clicked", self.choose_cover)
+        self.cover_button_search.connect("clicked", self.search_cover)
         self.file_chooser_button.connect("clicked", self.choose_executable)
         self.apply_button.connect("clicked", self.apply_preferences)
 
@@ -303,6 +306,8 @@ class DetailsDialog(Adw.Dialog):
         shared.win.game_covers[self.game.game_id] = self.game_cover
 
         if self.cover_changed:
+            # Elegida a mano: el catálogo del Home Lab ya no la reemplaza.
+            self.game.remote_cover_digest = "manual"
             save_cover(
                 self.game.game_id,
                 self.game_cover.path,
@@ -359,6 +364,19 @@ class DetailsDialog(Adw.Dialog):
             path = self.image_file_dialog.open_finish(result).get_path()
         except GLib.Error:
             return
+        self.use_cover_file(path)
+
+    def search_cover(self, *_args: Any) -> None:
+        kind, _sep, steam_id = self.remote_selection_value().partition(":")
+        CoverPicker(self.name.get_text().strip(), steam_id if kind == "steam" else "",
+                    self.use_cover_file).present(self)
+
+    def remote_selection_value(self) -> str:
+        steam_id = self.remote_steam_id.get_text().strip()
+        return f"steam:{steam_id}" if steam_id.isdigit() else ""
+
+    def use_cover_file(self, path: str) -> None:
+        """Show the image at path as the new cover (saved on Apply)."""
 
         def thread_func() -> None:
             new_path = None

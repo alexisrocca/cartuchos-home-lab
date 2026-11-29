@@ -22,6 +22,7 @@ install_data(
     'details_dialog.py',
     'game.py',
     'game_cover.py',
+    'cover_picker.py',
     'remote_progress.py',
     'remote_catalog.py',
     'remote_migration.py',

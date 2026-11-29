@@ -55,6 +55,21 @@ template $DetailsDialog: Adw.Dialog {
               }
 
               [overlay]
+              Button cover_button_search {
+                icon-name: "system-search-symbolic";
+                tooltip-text: _("Choose a Cover Online");
+                halign: start;
+                valign: end;
+                margin-bottom: 6;
+                margin-start: 6;
+
+                styles [
+                  "circular",
+                  "osd"
+                ]
+              }
+
+              [overlay]
               Revealer cover_button_delete_revealer {
                 transition-type: crossfade;
                 margin-end: 40;

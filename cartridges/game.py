@@ -59,6 +59,9 @@ class Game(Gtk.Box):
     remote_bitrate: int = 0
     remote_display_mode: str = ""
     remote_audio: str = ""
+    # sha256 de la carátula que puso el catálogo del Home Lab; "manual" si el
+    # usuario eligió otra (entonces el catálogo no la pisa).
+    remote_cover_digest: str = ""
 
     loading: int = 0
     filtered: bool = False

@@ -1,6 +1,7 @@
 """Read the Wolf app catalog from the Home Lab via SSH and merge it into the library."""
 
 import base64
+import hashlib
 import json
 import logging
 import re
@@ -179,15 +180,23 @@ def merge_catalog(destination, items):
         if changed:
             game.update_values(details)
             game.save()
-        if item.cover and game.get_cover_path() is None:
+        # The catalog owns the art of its games: a new or changed catalog cover
+        # replaces the current one, unless the user picked a cover by hand.
+        digest = hashlib.sha256(item.cover).hexdigest() if item.cover else ""
+        if (digest and game.remote_cover_digest not in ("manual", digest)
+                or digest and game.get_cover_path() is None and game.remote_cover_digest != "manual"):
             try:
                 shared.covers_dir.mkdir(parents=True, exist_ok=True)
                 path = shared.covers_dir / f"{game.game_id}.tiff"
                 Gio.File.new_for_path(str(path)).replace_contents(
                     item.cover, None, False, Gio.FileCreateFlags.NONE, None,
                 )
+                path.with_suffix(".gif").unlink(missing_ok=True)
                 if game.game_cover:
                     game.game_cover.new_cover(path)
+                game.remote_cover_digest = digest
+                game.save()
+                changed = True
             except (OSError, GLib.Error) as error:
                 logging.warning("Failed to store the Home Lab cover for %s: %s", game.game_id, error)
         if changed:
