@@ -260,40 +260,52 @@ def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
 
 
 class FrontCache:
-    """Front faces already rendered, by cover and size in pixels.
+    """One rendered front face per cover, reused at every size.
+
+    The card changes size all the time (focus, parallax, transitions); keying
+    the cache by size made it miss on almost every change and draw one frame
+    without it, which showed as a jump in sharpness. Now each cover has a
+    single texture, rendered at the largest size it has been asked for
+    (rounded up in steps), and the GPU scales it down with mipmaps.
 
     Rendering is never done while a frame is being built (the renderer is not
-    reentrant there and crashes): a missing front is requested and rendered
-    right after, from an idle callback, and the widget is redrawn."""
+    reentrant there and crashes): a missing or too small front is requested
+    and rendered right after, from an idle callback; meanwhile the previous
+    one keeps being used."""
 
-    LIMIT = 96
+    LIMIT = 64
+    STEP = 128
 
     def __init__(self) -> None:
-        self.items: dict[tuple, Gdk.Texture] = {}
-        self.pending: dict[tuple, tuple] = {}
+        self.items: dict[object, tuple[int, Gdk.Texture]] = {}
+        self.pending: dict[object, tuple] = {}
 
-    @staticmethod
-    def key(texture: Optional[Gdk.Texture], title: str, width: float, oversample: float) -> tuple:
-        pixels = max(16, int(round(width * oversample / 4)) * 4)   # cada 4 px, para reusar
-        return (texture if texture is not None else title, pixels)
+    @classmethod
+    def pixels_for(cls, width: float, oversample: float) -> int:
+        return max(cls.STEP, -(-int(width * oversample) // cls.STEP) * cls.STEP)
 
     def get(self, widget: Gtk.Widget, texture: Optional[Gdk.Texture], title: str,
             width: float, oversample: float) -> Optional[Gdk.Texture]:
-        key = self.key(texture, title, width, oversample)
-        cached = self.items.get(key)
-        if cached is None and key not in self.pending:
-            self.pending[key] = (widget, texture, title, width)
-            if len(self.pending) == 1:
+        subject = texture if texture is not None else title
+        cached = self.items.get(subject)
+        needed = self.pixels_for(width, oversample)
+        if cached is not None and cached[0] >= needed:
+            return cached[1]
+        queued = self.pending.get(subject)
+        if queued is None or queued[0] < needed:
+            if not self.pending:
                 GLib.idle_add(self._render_pending)
-        return cached
+            self.pending[subject] = (needed, widget, texture, title)
+        return cached[1] if cached is not None else None
 
     def _render_pending(self) -> bool:
         pending, self.pending = self.pending, {}
         redraw = set()
-        for (subject, pixels), (widget, texture, title, width) in pending.items():
+        for subject, (pixels, widget, texture, title) in pending.items():
             native = widget.get_native()
             if native is None:
                 continue
+            width = 100.0
             scale = pixels / width
             snap = Gtk.Snapshot()
             snap.scale(scale, scale)
@@ -302,9 +314,9 @@ class FrontCache:
             if node is None:
                 continue
             front = native.get_renderer().render_texture(node, rect(0, 0, pixels, pixels * HEIGHT_RATIO))
-            if len(self.items) >= self.LIMIT:
+            if subject not in self.items and len(self.items) >= self.LIMIT:
                 self.items.pop(next(iter(self.items)))
-            self.items[(subject, pixels)] = front
+            self.items[subject] = (pixels, front)
             redraw.add(widget)
         for widget in redraw:
             widget.queue_draw()
