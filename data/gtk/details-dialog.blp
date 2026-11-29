@@ -73,6 +73,10 @@ template $DetailsDialog: Adw.Dialog {
               Revealer cover_button_delete_revealer {
                 transition-type: crossfade;
                 margin-end: 40;
+                // Only as big as its button: a full-size revealer swallows the
+                // clicks meant for the search button on the left.
+                halign: end;
+                valign: end;
 
                 Button cover_button_delete {
                   icon-name: "user-trash-symbolic";
