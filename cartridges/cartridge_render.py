@@ -198,15 +198,17 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     # 3D dejaban costuras horizontales en la GPU.
     # El oscurecido va por fuera de la transformación 3D, sobre lo ya
     # proyectado: adentro obligaba a GSK a pasar el frente por una imagen
-    # intermedia que, con perspectiva, calculaba mal de tamaño y estiraba la
-    # última fila (rayas abajo en los cartuchos de los costados).
+    # intermedia que, con perspectiva, calculaba mal de tamaño.
     front = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
     if pose.dim > 0.001:
         snapshot.push_color_matrix(*dim_matrix(pose.dim))
     snapshot.save()
     snapshot.transform(transform.translate_3d(point3d(0, 0, thickness / 2)))
     if front is not None:
-        snapshot.append_scaled_texture(front, Gsk.ScalingFilter.LINEAR, rect(-width / 2, -height / 2, width, height))
+        # Textura simple, no "escalada": GSK escala las otras pasándolas por
+        # una imagen intermedia recortada a lo visible y, con perspectiva y
+        # un repintado parcial (mover el mouse), calculaba mal ese recorte.
+        snapshot.append_texture(front, rect(-width / 2, -height / 2, width, height))
     else:
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
