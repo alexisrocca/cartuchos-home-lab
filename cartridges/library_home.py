@@ -93,6 +93,11 @@ def meta_text(game) -> str:
     return "   ·   ".join(parts)
 
 
+def renderer_of(widget: Gtk.Widget) -> Optional[Gsk.Renderer]:
+    native = widget.get_native()
+    return native.get_renderer() if native is not None else None
+
+
 def animate(widget: Gtk.Widget, start: float, end: float, ms: int,
             step: Callable[[float], None], done: Optional[Callable[[], None]] = None) -> Adw.Animation:
     animation = Adw.TimedAnimation.new(widget, start, end, ms, Adw.CallbackAnimationTarget.new(step))
@@ -106,13 +111,20 @@ def animate(widget: Gtk.Widget, start: float, end: float, ms: int,
 # --------------------------------------------------------------- fondo -----
 
 class Backdrop(Gtk.Widget):
-    """The selected cover, enlarged and blurred, with a crossfade."""
+    """The selected cover, enlarged and blurred, with a crossfade.
+
+    The blur is computed once per cover, small, and kept: re-blurring the
+    whole window on every frame made the carousel stutter."""
     __gtype_name__ = "HomeLabBackdrop"
+
+    SIZE = (320, 200)      # resolución del fondo desenfocado (se estira; es borroso igual)
 
     def __init__(self) -> None:
         super().__init__()
         self.current: Optional[Gdk.Texture] = None
         self.previous: Optional[Gdk.Texture] = None
+        self.blurred: dict = {}
+        self.waiting: set = set()
         self.mix = 1.0
         self.animation = None
         self.set_hexpand(True)
@@ -131,21 +143,30 @@ class Backdrop(Gtk.Widget):
         self.mix = value
         self.queue_draw()
 
-    def _layer(self, snapshot: Gtk.Snapshot, texture: Optional[Gdk.Texture], width: float, height: float) -> None:
+    def _blur(self, texture: Optional[Gdk.Texture]) -> Optional[Gdk.Texture]:
+        """The blurred cover; if missing, it is rendered right after this frame."""
         if texture is None:
-            return
-        pad = 80
-        snapshot.push_blur(46)
-        snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.LINEAR,
-                                       cover_rect(texture, -pad, -pad, width + 2 * pad, height + 2 * pad))
-        snapshot.pop()
+            return None
+        cached = self.blurred.get(texture)
+        if cached is None and texture not in self.waiting:
+            self.waiting.add(texture)
+            GLib.idle_add(self._render_blur, texture)
+        return cached
 
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        width, height = self.get_width(), self.get_height()
-        area = rect(0, 0, width, height)
-        snapshot.append_color(rgba(.043, .051, .071), area)
-        snapshot.push_clip(area)
-        # Saturación algo más alta y brillo a la mitad, como en la maqueta.
+    def _render_blur(self, texture: Gdk.Texture) -> bool:
+        self.waiting.discard(texture)
+        if self._make_blur(texture) is not None:
+            self.queue_draw()
+        return False
+
+    def _make_blur(self, texture: Gdk.Texture) -> Optional[Gdk.Texture]:
+        renderer = renderer_of(self)
+        if renderer is None:
+            return None
+        width, height = self.SIZE
+        pad = 18
+        snap = Gtk.Snapshot()
+        # Saturación algo más alta y brillo a la mitad.
         matrix = Graphene.Matrix()
         s, b = 1.35, 0.5
         lr, lg, lb = 0.2126 * (1 - s), 0.7152 * (1 - s), 0.0722 * (1 - s)
@@ -155,13 +176,35 @@ class Backdrop(Gtk.Widget):
                                 0, 0, 0, 1])
         offset = Graphene.Vec4()
         offset.init(0, 0, 0, 0)
-        snapshot.push_color_matrix(matrix, offset)
+        snap.push_color_matrix(matrix, offset)
+        snap.push_blur(11)
+        snap.append_scaled_texture(texture, Gsk.ScalingFilter.LINEAR,
+                                   cover_rect(texture, -pad, -pad, width + 2 * pad, height + 2 * pad))
+        snap.pop()
+        snap.pop()
+        node = snap.to_node()
+        if node is None:
+            return None
+        result = renderer.render_texture(node, rect(0, 0, width, height))
+        if len(self.blurred) > 32:
+            self.blurred.pop(next(iter(self.blurred)))
+        self.blurred[texture] = result
+        return result
+
+    def _layer(self, snapshot: Gtk.Snapshot, texture: Optional[Gdk.Texture], width: float, height: float) -> None:
+        blurred = self._blur(texture)
+        if blurred is not None:
+            snapshot.append_scaled_texture(blurred, Gsk.ScalingFilter.LINEAR,
+                                           cover_rect(blurred, 0, 0, width, height))
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        width, height = self.get_width(), self.get_height()
+        area = rect(0, 0, width, height)
+        snapshot.append_color(rgba(.043, .051, .071), area)
         if self.previous is not None and self.mix < 1:
             self._layer(snapshot, self.previous, width, height)
         snapshot.push_opacity(self.mix)
         self._layer(snapshot, self.current, width, height)
-        snapshot.pop()
-        snapshot.pop()
         snapshot.pop()
         # Viñeta y oscurecido abajo, para que se lean el texto y el estante.
         center = point(width / 2, height * .38)
@@ -288,7 +331,8 @@ class CoverFlow(Gtk.Widget):
                 dim=min(0.96, near * 0.45 + max(0.0, a - 1.6) * 0.55))))
         self.hits = []
         for _a, index, game, pose in sorted(poses, key=lambda item: -item[0]):
-            bounds = draw_cartridge(snapshot, pose, TEXTURES.get(game), game.name)
+            bounds = draw_cartridge(snapshot, pose, TEXTURES.get(game), game.name,
+                                    self, self.get_scale_factor() * 1.6)
             self.hits.append((index, bounds))
 
     def _clicked(self, _gesture, _n, x: float, y: float) -> None:
@@ -390,7 +434,8 @@ class Shelf(Gtk.Widget):
             pose = Pose(origin_x=cx, origin_y=base_y - height / 2, width=self.CART, perspective=420,
                         y=-lift * 10, z=lift * 14, rot_y=-12 + lift * 6, rot_x=10 - lift * 4,
                         scale=1 + lift * 0.14, dim=0.4 * (1 - lift))
-            self.hits.append((index, draw_cartridge(snapshot, pose, TEXTURES.get(game), game.name)))
+            self.hits.append((index, draw_cartridge(snapshot, pose, TEXTURES.get(game), game.name,
+                                    self, self.get_scale_factor() * 1.6)))
 
     def _index_at(self, x: float, y: float) -> int:
         for index, bounds in self.hits:
@@ -449,7 +494,8 @@ class CartridgeTile(Gtk.Widget):
         pose = Pose(origin_x=self.get_width() / 2, origin_y=self.get_height() / 2 + 6, width=self.WIDTH,
                     perspective=700, y=-self.lift * 8, rot_y=-14 * (1 - self.lift),
                     scale=1 + self.lift * 0.05, dim=0.0)
-        draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name)
+        draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name,
+                       self, self.get_scale_factor() * 1.6)
 
 
 # ------------------------------------------------------ estado del Home Lab
@@ -661,14 +707,24 @@ class SpinningCartridge(Gtk.Widget):
         super().__init__()
         self.game = None
         self.set_size_request(190, 300)
-        self.add_tick_callback(self._tick)
+        self.tick = 0
+        self.connect("map", lambda *_: self._start())
+        self.connect("unmap", lambda *_: self._stop())
+
+    def _start(self) -> None:
+        if not self.tick:
+            self.tick = self.add_tick_callback(self._tick)
+
+    def _stop(self) -> None:
+        if self.tick:
+            self.remove_tick_callback(self.tick)
+            self.tick = 0
 
     def set_game(self, game) -> None:
         self.game = game
 
     def _tick(self, _widget, _clock) -> bool:
-        if self.get_mapped():
-            self.queue_draw()
+        self.queue_draw()
         return True
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
@@ -677,7 +733,8 @@ class SpinningCartridge(Gtk.Widget):
         t = GLib.get_monotonic_time() / 1e6
         pose = Pose(origin_x=self.get_width() / 2, origin_y=self.get_height() / 2, width=160, perspective=900,
                     rot_y=math.sin(t * 1.25) * 18 - 3, y=-3 - math.sin(t * 2.5) * 3)
-        draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name)
+        draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name,
+                       self, self.get_scale_factor() * 1.6)
 
 
 # --------------------------------------------------------------- vista -----

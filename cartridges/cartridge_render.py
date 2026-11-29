@@ -13,7 +13,7 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
-from gi.repository import Gdk, Graphene, Gsk, Gtk
+from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk
 
 HEIGHT_RATIO = 1.625      # alto / ancho (etiqueta 2:3 + carcasa)
 THICKNESS_RATIO = 0.15    # espesor / ancho
@@ -122,25 +122,30 @@ def base_transform(pose: Pose) -> Gsk.Transform:
     return transform.scale(pose.scale, pose.scale)
 
 
-def project(matrix: Graphene.Matrix, x: float, y: float, z: float) -> tuple[float, float]:
-    vec = Graphene.Vec4()
-    vec.init(x, y, z, 1.0)
-    v = matrix.transform_vec4(vec)
-    w = v.get_w() or 1e-6
-    return v.get_x() / w, v.get_y() / w
+def project(m: list[float], x: float, y: float, z: float) -> tuple[float, float]:
+    """Projects a point with the matrix as 16 floats (row vectors, like
+    graphene_matrix_transform_vec4). Plain Python: much cheaper per point."""
+    w = x * m[3] + y * m[7] + z * m[11] + m[15] or 1e-6
+    return ((x * m[0] + y * m[4] + z * m[8] + m[12]) / w,
+            (x * m[1] + y * m[5] + z * m[9] + m[13]) / w)
 
 
 def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Texture],
-                   title: str = "") -> Graphene.Rect:
+                   title: str = "", widget: Optional[Gtk.Widget] = None,
+                   oversample: float = 2.0) -> Graphene.Rect:
     """Draws the cartridge and returns its bounding box on screen (for clicks)."""
     width = pose.width
     height = width * HEIGHT_RATIO
     thickness = width * THICKNESS_RATIO
     radius = width * 0.045
     transform = base_transform(pose)
-    matrix = transform.to_matrix()
+    # Los 16 valores de a uno: to_float() escribe en un búfer que PyGObject
+    # reserva más chico y corrompe la memoria.
+    graphene_matrix = transform.to_matrix()
+    matrix = [graphene_matrix.get_value(row, col) for row in range(4) for col in range(4)]
 
-    front = outline(width, height, radius)
+    # Menos puntos en las esquinas de los cartuchos chicos (no se notan).
+    front = outline(width, height, radius, 4 if width >= 90 else 2)
     projected_front = [project(matrix, x, y, thickness / 2) for x, y in front]
     projected_back = [project(matrix, x, y, -thickness / 2) for x, y in front]
     hull = convex_hull(projected_front + projected_back)
@@ -156,13 +161,12 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
         bx = sum(p[0] for p in base) / 4
         by = max(p[1] for p in base)
         span = max(p[0] for p in base) - min(p[0] for p in base)
-        shadow_h = max(6.0, span * 0.16)
-        snapshot.push_blur(max(4.0, span * 0.06))
+        shadow_h = max(8.0, span * 0.2)
+        # Degradé radial sin desenfoque: un blur por cartucho y por cuadro era caro.
         snapshot.append_radial_gradient(
-            rect(bx - span * 0.6, by - shadow_h * 0.4, span * 1.2, shadow_h),
-            point(bx, by + shadow_h * 0.1), span * 0.5, shadow_h * 0.5, 0, 1,
-            stops((0, rgba(0, 0, 0, 0.55 * light)), (1, rgba(0, 0, 0, 0))))
-        snapshot.pop()
+            rect(bx - span * 0.7, by - shadow_h * 0.5, span * 1.4, shadow_h),
+            point(bx, by), span * 0.62, shadow_h * 0.5, 0, 1,
+            stops((0, rgba(0, 0, 0, 0.5 * light)), (0.55, rgba(0, 0, 0, 0.22 * light)), (1, rgba(0, 0, 0, 0))))
 
     # Canto: la silueta de la pieza, con luz de arriba.
     builder = Gsk.PathBuilder.new()
@@ -178,25 +182,55 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
               (1, rgba(.10 * light, .11 * light, .13 * light))))
     snapshot.pop()
 
-    # Frente, dibujado en el plano del cartucho.
+    # Frente: se dibuja plano en una textura (una vez por juego y tamaño) y en
+    # 3D solo se pone esa textura. Recortes y sombras bajo una transformación
+    # 3D dejaban costuras horizontales en la GPU.
     snapshot.save()
     snapshot.transform(transform.translate_3d(point3d(0, 0, thickness / 2)))
-    x0, y0 = -width / 2, -height / 2
-    body = rounded(x0, y0, width, height, radius)
+    front_rect = rect(-width / 2, -height / 2, width, height)
+    front = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
+    if pose.dim > 0.001:
+        snapshot.push_color_matrix(*dim_matrix(pose.dim))
+    if front is not None:
+        snapshot.append_scaled_texture(front, Gsk.ScalingFilter.TRILINEAR, front_rect)
+    else:
+        snapshot.translate(point(-width / 2, -height / 2))
+        draw_front(snapshot, width, height, texture, title)
+    if pose.dim > 0.001:
+        snapshot.pop()
+    snapshot.restore()
+    return bounds
+
+
+def dim_matrix(dim: float) -> tuple[Graphene.Matrix, Graphene.Vec4]:
+    """Oscurece el color sin tocar la transparencia (las esquinas redondeadas)."""
+    keep = 1 - dim
+    matrix = Graphene.Matrix()
+    matrix.init_from_float([keep, 0, 0, 0, 0, keep, 0, 0, 0, 0, keep, 0, 0, 0, 0, 1])
+    offset = Graphene.Vec4()
+    offset.init(.024 * dim, .03 * dim, .05 * dim, 0)
+    return matrix, offset
+
+
+def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
+               texture: Optional[Gdk.Texture], title: str) -> None:
+    """The front face, flat, from (0, 0) to (width, height)."""
+    radius = width * 0.045
+    body = rounded(0, 0, width, height, radius)
     snapshot.push_rounded_clip(body)
     snapshot.append_linear_gradient(
-        rect(x0, y0, width, height), point(x0, y0), point(x0 + width * .4, y0 + height),
+        rect(0, 0, width, height), point(0, 0), point(width * .4, height),
         stops((0, rgba(.28, .30, .35)), (0.4, rgba(.17, .18, .21)), (1, rgba(.11, .12, .15))))
     # Agarre estriado.
-    grip_y, grip_h = y0 + height * 0.03, height * 0.065
+    grip_y, grip_h = height * 0.03, height * 0.065
     step = max(2.0, width * 0.034)
-    gx = x0 + width * 0.16
-    while gx < x0 + width * 0.84:
+    gx = width * 0.16
+    while gx < width * 0.84:
         snapshot.append_color(rgba(0, 0, 0, .45), rect(gx, grip_y, step * 0.25, grip_h))
         snapshot.append_color(rgba(1, 1, 1, .13), rect(gx + step * 0.25, grip_y, step * 0.25, grip_h))
         gx += step
     # Etiqueta (la carátula), hundida en la carcasa.
-    lx, ly = x0 + width * LABEL_INSET, y0 + height * LABEL_TOP
+    lx, ly = width * LABEL_INSET, height * LABEL_TOP
     lw = width * (1 - 2 * LABEL_INSET)
     lh = lw * 1.5
     label = rounded(lx, ly, lw, lh, max(1.5, width * 0.018))
@@ -211,22 +245,73 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     snapshot.append_inset_shadow(label, rgba(0, 0, 0, .5), 0, 2, 0, 3)
     snapshot.pop()
     # Contactos.
-    pins_y, pins_h = y0 + height * 0.955, height * 0.024
-    px = x0 + width * 0.24
+    pins_y, pins_h = height * 0.955, height * 0.024
+    px = width * 0.24
     pin = max(1.5, width * 0.016)
-    while px < x0 + width * 0.76:
+    while px < width * 0.76:
         snapshot.append_color(rgba(.77, .64, .37, .6), rect(px, pins_y, pin, pins_h))
         px += pin * 2
     # Brillo del plástico y borde.
     snapshot.append_linear_gradient(
-        rect(x0, y0, width, height), point(x0, y0), point(x0 + width, y0 + height * .55),
+        rect(0, 0, width, height), point(0, 0), point(width, height * .55),
         stops((0, rgba(1, 1, 1, .15)), (0.28, rgba(1, 1, 1, .04)), (0.42, rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
     snapshot.append_inset_shadow(body, rgba(1, 1, 1, .10), 0, 1, 0, 0)
-    if pose.dim > 0.001:
-        snapshot.append_color(rgba(.024, .03, .05, pose.dim), rect(x0, y0, width, height))
     snapshot.pop()
-    snapshot.restore()
-    return bounds
+
+
+class FrontCache:
+    """Front faces already rendered, by cover and size in pixels.
+
+    Rendering is never done while a frame is being built (the renderer is not
+    reentrant there and crashes): a missing front is requested and rendered
+    right after, from an idle callback, and the widget is redrawn."""
+
+    LIMIT = 96
+
+    def __init__(self) -> None:
+        self.items: dict[tuple, Gdk.Texture] = {}
+        self.pending: dict[tuple, tuple] = {}
+
+    @staticmethod
+    def key(texture: Optional[Gdk.Texture], title: str, width: float, oversample: float) -> tuple:
+        pixels = max(16, int(round(width * oversample / 4)) * 4)   # cada 4 px, para reusar
+        return (texture if texture is not None else title, pixels)
+
+    def get(self, widget: Gtk.Widget, texture: Optional[Gdk.Texture], title: str,
+            width: float, oversample: float) -> Optional[Gdk.Texture]:
+        key = self.key(texture, title, width, oversample)
+        cached = self.items.get(key)
+        if cached is None and key not in self.pending:
+            self.pending[key] = (widget, texture, title, width)
+            if len(self.pending) == 1:
+                GLib.idle_add(self._render_pending)
+        return cached
+
+    def _render_pending(self) -> bool:
+        pending, self.pending = self.pending, {}
+        redraw = set()
+        for (subject, pixels), (widget, texture, title, width) in pending.items():
+            native = widget.get_native()
+            if native is None:
+                continue
+            scale = pixels / width
+            snap = Gtk.Snapshot()
+            snap.scale(scale, scale)
+            draw_front(snap, width, width * HEIGHT_RATIO, texture, title)
+            node = snap.to_node()
+            if node is None:
+                continue
+            front = native.get_renderer().render_texture(node, rect(0, 0, pixels, pixels * HEIGHT_RATIO))
+            if len(self.items) >= self.LIMIT:
+                self.items.pop(next(iter(self.items)))
+            self.items[(subject, pixels)] = front
+            redraw.add(widget)
+        for widget in redraw:
+            widget.queue_draw()
+        return False
+
+
+FRONTS = FrontCache()
 
 
 def cover_rect(texture: Gdk.Texture, x: float, y: float, w: float, h: float) -> Graphene.Rect:
