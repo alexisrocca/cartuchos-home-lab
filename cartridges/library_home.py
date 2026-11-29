@@ -281,6 +281,9 @@ class CoverFlow(Gtk.Widget):
         super().__init__()
         self.selection = selection
         self.parallax = (0.0, 0.0)
+        self._parallax_target = (0.0, 0.0)
+        self._parallax_tick = 0
+        self._parallax_time = 0
         self.hits: list[tuple[int, Graphene.Rect]] = []
         self.set_hexpand(True)
         self.set_vexpand(True)
@@ -349,8 +352,27 @@ class CoverFlow(Gtk.Widget):
         self._set_parallax(x / max(1, self.get_width()) - .5, y / max(1, self.get_height()) - .5)
 
     def _set_parallax(self, x: float, y: float) -> None:
-        self.parallax = (x, y)
+        """Sets where the focused card should lean; it gets there smoothly
+        (leaving the area used to snap it straight back)."""
+        self._parallax_target = (x, y)
+        if not self._parallax_tick:
+            self._parallax_time = 0
+            self._parallax_tick = self.add_tick_callback(self._ease_parallax)
+
+    def _ease_parallax(self, _widget, clock) -> bool:
+        now = clock.get_frame_time()
+        dt = (now - self._parallax_time) / 1e6 if self._parallax_time else 1 / 60
+        self._parallax_time = now
+        keep = math.exp(-min(dt, 0.1) / 0.09)      # ~90 ms de constante de tiempo
+        (x, y), (tx, ty) = self.parallax, self._parallax_target
+        x, y = tx + (x - tx) * keep, ty + (y - ty) * keep
+        done = abs(x - tx) < 1e-3 and abs(y - ty) < 1e-3
+        self.parallax = (tx, ty) if done else (x, y)
         self.queue_draw()
+        if done:
+            self._parallax_tick = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
 
     def _scrolled(self, _controller, dx: float, dy: float) -> bool:
         step = dy or dx
