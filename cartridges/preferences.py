@@ -148,17 +148,23 @@ class CartridgesPreferences(Adw.PreferencesDialog):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         page = Adw.PreferencesPage(title=_("Home Lab"), icon_name="network-server-symbolic")
-        connection = Adw.PreferencesGroup(title=_("Remote connection"))
+        connection = Adw.PreferencesGroup(title=_("Wolf server"))
         for key, title in (
-            ("remote-host", _("Hestia server address")),
-            ("remote-client", _("Hestia executable on this computer")),
+            ("remote-host", _("Wolf server address")),
+            ("remote-client", _("Moonlight client on this computer")),
             ("remote-wake-command", _("Optional wake command")),
-            ("remote-ssh-host", _("SSH destination for shared game profiles")),
-            ("remote-readiness-check", _("Optional game readiness executable")),
+            ("remote-ssh-host", _("SSH destination for the game catalog")),
+            ("remote-readiness-check", _("Optional Steam game readiness executable")),
         ):
             row = Adw.EntryRow(title=title)
             shared.schema.bind(key, row, "text", Gio.SettingsBindFlags.DEFAULT)
             connection.add(row)
+        port = Adw.SpinRow.new_with_range(1, 65535, 1)
+        port.set_title(_("Wolf HTTP port"))
+        port.set_value(shared.schema.get_int("remote-port"))
+        port.connect("notify::value", lambda widget, _:
+                     shared.schema.set_int("remote-port", round(widget.get_value())))
+        connection.add(port)
         page.add(connection)
         power = Adw.PreferencesGroup(title=_("Tuya power-on"))
         switch = Adw.SwitchRow(title=_("Turn on the server through Tuya"))

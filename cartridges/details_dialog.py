@@ -89,17 +89,19 @@ class DetailsDialog(Adw.Dialog):
             self.set_title(_("Add New Game"))
             self.apply_button.set_label(_("Add"))
 
-        self.remote_app = Adw.EntryRow(title=_("Remote Hestia application"))
-        self.remote_selection = Adw.EntryRow(title=_("Optional remote game selection"))
-        self.remote_status = Adw.EntryRow(title=_("Optional launcher status channel"))
+        # Juego en el Home Lab: la app de Wolf que lo abre y, si es de Steam, su
+        # ID para esperar a que arranque antes de mostrar el video.
+        self.remote_app = Adw.EntryRow(title=_("Wolf app (streams from the Home Lab)"))
+        self.remote_steam_id = Adw.EntryRow(title=_("Optional Steam game ID"))
+        self.remote_steam_id.set_input_purpose(Gtk.InputPurpose.DIGITS)
         self.remote_relative_mouse = Adw.SwitchRow(title=_("Use relative mouse for this game"))
         if game:
             self.remote_app.set_text(game.remote_app)
-            self.remote_selection.set_text(game.remote_selection)
-            self.remote_status.set_text(game.remote_status)
+            kind, _sep, steam_id = game.remote_selection.partition(":")
+            self.remote_steam_id.set_text(steam_id if kind == "steam" else "")
             self.remote_relative_mouse.set_active(game.remote_relative_mouse)
         group = self.executable.get_ancestor(Adw.PreferencesGroup)
-        for row in (self.remote_app, self.remote_selection, self.remote_status, self.remote_relative_mouse):
+        for row in (self.remote_app, self.remote_steam_id, self.remote_relative_mouse):
             group.add(row)
 
         # Transmisión de este juego: muestra lo que usaría (lo propio o el valor
@@ -207,6 +209,10 @@ class DetailsDialog(Adw.Dialog):
         final_developer = self.developer.get_text()
         final_executable = self.executable.get_text()
         remote_app = self.remote_app.get_text().strip()
+        steam_id = self.remote_steam_id.get_text().strip()
+        if steam_id and not steam_id.isdigit():
+            create_dialog(self, _("Couldn't Apply Preferences"), _("The Steam game ID must be a number."))
+            return
 
         if not self.game:
             if final_name == "":
@@ -269,8 +275,8 @@ class DetailsDialog(Adw.Dialog):
         self.game.developer = final_developer or None
         self.game.executable = final_executable
         self.game.remote_app = remote_app
-        self.game.remote_selection = self.remote_selection.get_text().strip()
-        self.game.remote_status = self.remote_status.get_text().strip()
+        self.game.remote_selection = f"steam:{steam_id}" if steam_id else ""
+        self.game.remote_status = ""
         self.game.remote_relative_mouse = self.remote_relative_mouse.get_active()
         self.game.remote_resolution = RESOLUTIONS[self.remote_resolution.get_selected()]
         self.game.remote_codec = CODECS[self.remote_codec.get_selected()]

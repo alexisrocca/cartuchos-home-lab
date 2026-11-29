@@ -1,4 +1,4 @@
-"""Read the Home Lab catalog via SSH and merge it into the local library."""
+"""Read the Wolf app catalog from the Home Lab via SSH and merge it into the library."""
 
 import base64
 import json
@@ -115,7 +115,7 @@ def fetch_catalog(destination):
     command, env = host_command([
         "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
         "-o", "StrictHostKeyChecking=yes", "--", destination,
-        '"$HOME/.local/bin/hermes-game-catalog"',
+        '"$HOME/.local/share/homelab-wolf/bin/wolf-game" catalog',
     ])
     deadline = monotonic() + 20
     payload = bytearray()
@@ -151,10 +151,10 @@ def merge_catalog(destination, items):
         game = next((existing for existing in library
                      if existing.remote_catalog_id == catalog_id and not existing.removed), None)
         if game is None:
+            # Each Wolf app title is unique: it identifies games added by hand or
+            # imported before (from Hermes), which keep their art and settings.
             matches = [existing for existing in library
-                       if not existing.remote_catalog_id and not existing.removed
-                       and existing.remote_app == item.app
-                       and existing.remote_selection == (item.selection or "")]
+                       if not existing.removed and existing.remote_app == item.app]
             if len(matches) == 1:
                 game = matches[0]
 
@@ -163,7 +163,7 @@ def merge_catalog(destination, items):
             "remote_catalog_id": catalog_id,
             "remote_catalog_game_id": item.id,
             "remote_app": item.app,
-            "remote_selection": item.selection,
+            "remote_selection": item.selection or "",
             "remote_status": item.status_channel,
             "remote_relative_mouse": item.relative_mouse,
         }
