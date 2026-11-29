@@ -193,10 +193,16 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
               (1, rgba(.10 * light, .11 * light, .13 * light))))
     snapshot.pop()
 
+    # Luz: cada tramo del canto (el contorno redondeado, de a segmentos) se
+    # ilumina según hacia dónde mira en 3D, con una luz arriba a la izquierda:
+    # difusa más un brillo especular. Todo en 2D sobre lo ya proyectado.
+    rotation = rotation_of(pose)
+    draw_side_faces(snapshot, front, projected_front, projected_back, rotation, light)
+
     # Frente: se dibuja plano en una textura (una vez por juego) y en
     # perspectiva solo se pone esa textura. Recortes y sombras bajo una
     # transformación 3D dejaban costuras horizontales en la GPU.
-    front = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
+    front_texture = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
     snapshot.save()
     # El frente es un rectángulo plano: en vez de la transformación 3D se usa
     # la homografía equivalente, que lleva el plano z=0 del cartucho al z=0 de
@@ -207,8 +213,8 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     corners = [(-width / 2, -height / 2), (width / 2, -height / 2), (width / 2, height / 2), (-width / 2, height / 2)]
     screen = [project(matrix, x, y, thickness / 2) for x, y in corners]
     snapshot.transform(homography(corners, screen))
-    if front is not None:
-        snapshot.append_texture(front, rect(-width / 2, -height / 2, width, height))
+    if front_texture is not None:
+        snapshot.append_texture(front_texture, rect(-width / 2, -height / 2, width, height))
     else:
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
@@ -223,7 +229,118 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
             builder.line_to(*vertex)
         builder.close()
         snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(.024, .03, .05, min(1.0, pose.dim)))
+    draw_front_light(snapshot, front, projected_front, matrix, width, height, thickness, rotation, light)
     return bounds
+
+
+LIGHT = (-0.42, -0.78, 0.47)           # hacia la luz: arriba a la izquierda y adelante
+_norm = math.sqrt(sum(c * c for c in LIGHT))
+LIGHT = tuple(c / _norm for c in LIGHT)
+_half = (LIGHT[0], LIGHT[1], LIGHT[2] + 1)
+_norm = math.sqrt(sum(c * c for c in _half))
+HALF = tuple(c / _norm for c in _half)  # entre la luz y la vista, para el especular
+
+
+def rotation_of(pose: Pose) -> list[list[float]]:
+    """3x3 rotation of the cartridge (as GSK applies it), for normals."""
+    m = (Gsk.Transform.new().rotate_3d(pose.rot_y, Graphene.Vec3.y_axis())
+         .rotate_3d(pose.rot_x, Graphene.Vec3.x_axis()).to_matrix())
+    return [[m.get_value(r, c) for c in range(3)] for r in range(3)]
+
+
+def rotate(r: list[list[float]], x: float, y: float, z: float) -> tuple[float, float, float]:
+    return (x * r[0][0] + y * r[1][0] + z * r[2][0],
+            x * r[0][1] + y * r[1][1] + z * r[2][1],
+            x * r[0][2] + y * r[1][2] + z * r[2][2])
+
+
+def polygon(points: list) -> Gsk.Path:
+    builder = Gsk.PathBuilder.new()
+    builder.move_to(*points[0])
+    for vertex in points[1:]:
+        builder.line_to(*vertex)
+    builder.close()
+    return builder.to_path()
+
+
+def segment_normals(front: list) -> list[tuple[float, float]]:
+    """Outward 2D normal of each outline segment (the outline goes clockwise)."""
+    normals = []
+    for i, (x0, y0) in enumerate(front):
+        x1, y1 = front[(i + 1) % len(front)]
+        dx, dy = x1 - x0, y1 - y0
+        length = math.hypot(dx, dy) or 1.0
+        normals.append((dy / length, -dx / length))
+    return normals
+
+
+def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, projected_back: list,
+                    rotation: list, light: float) -> None:
+    """The edge, one quad per outline segment, shaded by its 3D normal.
+    Quads of similar shade go in one path (few nodes per frame)."""
+    levels: dict[int, list] = {}
+    for i, (nx, ny) in enumerate(segment_normals(front)):
+        wx, wy, wz = rotate(rotation, nx, ny, 0)
+        if wz <= 0.02:
+            continue                       # mira para atrás: no se ve
+        diffuse = max(0.0, wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2])
+        spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 18
+        shade = 0.11 + 0.30 * diffuse + 0.42 * spec
+        j = (i + 1) % len(front)
+        quad = [projected_front[i], projected_front[j], projected_back[j], projected_back[i]]
+        levels.setdefault(int(shade * 40), []).append(quad)
+    for level, quads in levels.items():
+        builder = Gsk.PathBuilder.new()
+        for quad in quads:
+            builder.move_to(*quad[0])
+            for vertex in quad[1:]:
+                builder.line_to(*vertex)
+            builder.close()
+        v = level / 40 * light
+        snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(v * .94, v * .97, v * 1.08))
+
+
+def draw_front_light(snapshot: Gtk.Snapshot, front: list, projected_front: list, matrix: list,
+                     width: float, height: float, thickness: float, rotation: list, light: float) -> None:
+    """Sheen that slides across the front as the cartridge turns, and a thin
+    bevel around it: lit on the edges facing the light, dark on the others."""
+    if light < 0.05:
+        return
+    fx, fy, fz = rotate(rotation, 0, 0, 1)
+    # Banda de brillo en diagonal; se corre con la orientación del frente.
+    a = project(matrix, -width / 2, -height / 2, thickness / 2)
+    b = project(matrix, width / 2, height / 2, thickness / 2)
+    center = 0.36 - fx * 1.5 - fy * 1.1
+    glow = 0.13 * light * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
+    path = polygon(projected_front)
+    snapshot.push_fill(path, Gsk.FillRule.WINDING)
+    snapshot.append_linear_gradient(
+        rect(min(p[0] for p in projected_front), min(p[1] for p in projected_front),
+             max(p[0] for p in projected_front) - min(p[0] for p in projected_front),
+             max(p[1] for p in projected_front) - min(p[1] for p in projected_front)),
+        point(*a), point(*b),
+        stops((0, rgba(1, 1, 1, 0)), (max(0.0, min(1.0, center - 0.16)), rgba(1, 1, 1, 0)),
+              (max(0.0, min(1.0, center)), rgba(1, 1, 1, glow)),
+              (max(0.0, min(1.0, center + 0.16)), rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
+    snapshot.pop()
+    # Bisel: cada segmento del borde del frente según su normal (mitad canto,
+    # mitad frente), agrupados en pocos trazos.
+    lit, dark = Gsk.PathBuilder.new(), Gsk.PathBuilder.new()
+    any_lit = any_dark = False
+    for i, (nx, ny) in enumerate(segment_normals(front)):
+        wx, wy, wz = rotate(rotation, nx * 0.7, ny * 0.7, 0.7)
+        d = wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2]
+        j = (i + 1) % len(front)
+        if d > 0.55:
+            lit.move_to(*projected_front[i]); lit.line_to(*projected_front[j]); any_lit = True
+        elif d < 0.25:
+            dark.move_to(*projected_front[i]); dark.line_to(*projected_front[j]); any_dark = True
+    stroke = Gsk.Stroke.new(1.2)
+    stroke.set_line_cap(Gsk.LineCap.ROUND)
+    if any_lit:
+        snapshot.append_stroke(lit.to_path(), stroke, rgba(1, 1, 1, .30 * light))
+    if any_dark:
+        snapshot.append_stroke(dark.to_path(), stroke, rgba(0, 0, 0, .35 * light))
 
 
 def homography(source: list, target: list) -> Gsk.Transform:
