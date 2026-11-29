@@ -215,6 +215,7 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     snapshot.transform(homography(corners, screen))
     if front_texture is not None:
         snapshot.append_texture(front_texture, rect(-width / 2, -height / 2, width, height))
+        append_front_light(snapshot, width, height, rotation)
     else:
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
@@ -229,7 +230,6 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
             builder.line_to(*vertex)
         builder.close()
         snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(.024, .03, .05, min(1.0, pose.dim)))
-    draw_front_light(snapshot, front, projected_front, matrix, width, height, thickness, rotation, light)
     return bounds
 
 
@@ -267,93 +267,70 @@ def polygon(points: list) -> Gsk.Path:
     return builder.to_path()
 
 
-_NORMALS: dict[int, list] = {}
+SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))    # arriba, derecha, abajo, izquierda
 
 
-def segment_normals(front: list) -> list[tuple[float, float]]:
-    """Outward 2D normal of each outline segment (the outline goes clockwise).
-    Same for every size (the proportions are fixed), so cached by length."""
-    cached = _NORMALS.get(len(front))
-    if cached is not None:
-        return cached
-    normals = []
-    for i, (x0, y0) in enumerate(front):
-        x1, y1 = front[(i + 1) % len(front)]
-        dx, dy = x1 - x0, y1 - y0
-        length = math.hypot(dx, dy) or 1.0
-        normals.append((dy / length, -dx / length))
-    _NORMALS[len(front)] = normals
-    return normals
+def side_spans(count: int) -> list[tuple[int, int]]:
+    """For an outline of `count` points (four corners of equal steps,
+    starting at the top right one), the point range of each side, from the
+    middle of one corner to the middle of the next."""
+    per = count // 4
+    mid = per // 2
+    # Esquinas: 0 arriba-derecha, 1 abajo-derecha, 2 abajo-izquierda, 3 arriba-izquierda.
+    starts = [3 * per + mid, mid, per + mid, 2 * per + mid]   # arriba, derecha, abajo, izquierda
+    return [(start, start + per) for start in starts]
+
+
+def side_shade(rotation: list, nx: float, ny: float) -> Optional[float]:
+    wx, wy, wz = rotate(rotation, nx, ny, 0)
+    if wz <= 0.02:
+        return None                        # mira para atrás: no se ve
+    diffuse = max(0.0, wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2])
+    spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 9
+    return 0.09 + 0.46 * diffuse + 0.75 * spec
 
 
 def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, projected_back: list,
                     rotation: list, light: float) -> None:
-    """The edge, one quad per outline segment, shaded by its 3D normal.
-    Quads of similar shade go in one path (few nodes per frame)."""
-    levels: dict[int, list] = {}
-    for i, (nx, ny) in enumerate(segment_normals(front)):
-        wx, wy, wz = rotate(rotation, nx, ny, 0)
-        if wz <= 0.02:
-            continue                       # mira para atrás: no se ve
-        diffuse = max(0.0, wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2])
-        spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 9
-        shade = 0.09 + 0.46 * diffuse + 0.75 * spec
-        j = (i + 1) % len(front)
-        quad = [projected_front[i], projected_front[j], projected_back[j], projected_back[i]]
-        levels.setdefault(int(shade * 40), []).append(quad)
-    for level, quads in levels.items():
-        builder = Gsk.PathBuilder.new()
-        for quad in quads:
-            builder.move_to(*quad[0])
-            for vertex in quad[1:]:
-                builder.line_to(*vertex)
-            builder.close()
-        v = level / 40 * light
-        snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(v * .94, v * .97, v * 1.08))
+    """The visible sides of the edge, each one a single shape (with its
+    corners) shaded by where it faces in 3D: diffuse plus specular."""
+    count = len(front)
+    for (nx, ny), (start, end) in zip(SIDES, side_spans(count)):
+        shade = side_shade(rotation, nx, ny)
+        if shade is None:
+            continue
+        idx = [i % count for i in range(start, end + 1)]
+        points = [projected_front[i] for i in idx] + [projected_back[i] for i in reversed(idx)]
+        v = shade * light
+        snapshot.append_fill(polygon(points), Gsk.FillRule.WINDING, rgba(v * .94, v * .97, v * 1.08))
 
 
-def draw_front_light(snapshot: Gtk.Snapshot, front: list, projected_front: list, matrix: list,
-                     width: float, height: float, thickness: float, rotation: list, light: float) -> None:
-    """Sheen that slides across the front as the cartridge turns, and a thin
-    bevel around it: lit on the edges facing the light, dark on the others."""
-    if light < 0.05 or width < 70:
+def append_front_light(snapshot: Gtk.Snapshot, width: float, height: float, rotation: list) -> None:
+    """In the front's own plane (under its homography, with the texture):
+    a thin bevel lit on the sides facing the light and dark on the others,
+    and a sheen that slides as the cartridge turns. No paths: cheap."""
+    if width < 70:
         return                             # en los chicos (el estante) no se nota
-    fx, fy, fz = rotate(rotation, 0, 0, 1)
-    # Banda de brillo en diagonal; se corre con la orientación del frente.
-    a = project(matrix, -width / 2, -height / 2, thickness / 2)
-    b = project(matrix, width / 2, height / 2, thickness / 2)
-    center = 0.36 - fx * 1.5 - fy * 1.1
-    glow = 0.22 * light * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
-    path = polygon(projected_front)
-    snapshot.push_fill(path, Gsk.FillRule.WINDING)
-    snapshot.append_linear_gradient(
-        rect(min(p[0] for p in projected_front), min(p[1] for p in projected_front),
-             max(p[0] for p in projected_front) - min(p[0] for p in projected_front),
-             max(p[1] for p in projected_front) - min(p[1] for p in projected_front)),
-        point(*a), point(*b),
-        stops((0, rgba(1, 1, 1, 0)), (max(0.0, min(1.0, center - 0.2)), rgba(1, 1, 1, 0)),
-              (max(0.0, min(1.0, center - 0.03)), rgba(1, 1, 1, glow)),
-              (max(0.0, min(1.0, center + 0.03)), rgba(1, 1, 1, glow)),
-              (max(0.0, min(1.0, center + 0.2)), rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
-    snapshot.pop()
-    # Bisel: cada segmento del borde del frente según su normal (mitad canto,
-    # mitad frente), agrupados en pocos trazos.
-    lit, dark = Gsk.PathBuilder.new(), Gsk.PathBuilder.new()
-    any_lit = any_dark = False
-    for i, (nx, ny) in enumerate(segment_normals(front)):
+    colors = []
+    for nx, ny in SIDES:
         wx, wy, wz = rotate(rotation, nx * 0.7, ny * 0.7, 0.7)
         d = wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2]
-        j = (i + 1) % len(front)
-        if d > 0.55:
-            lit.move_to(*projected_front[i]); lit.line_to(*projected_front[j]); any_lit = True
-        elif d < 0.25:
-            dark.move_to(*projected_front[i]); dark.line_to(*projected_front[j]); any_dark = True
-    stroke = Gsk.Stroke.new(max(1.0, width * 0.006))
-    stroke.set_line_cap(Gsk.LineCap.ROUND)
-    if any_lit:
-        snapshot.append_stroke(lit.to_path(), stroke, rgba(1, 1, 1, .45 * light))
-    if any_dark:
-        snapshot.append_stroke(dark.to_path(), stroke, rgba(0, 0, 0, .45 * light))
+        colors.append(rgba(1, 1, 1, min(.5, (d - .45) * 1.4)) if d > .45 else rgba(0, 0, 0, min(.5, (.45 - d) * 1.2)))
+    bevel = max(1.0, width * 0.007)
+    radius = width * 0.045
+    snapshot.append_border(rounded(-width / 2, -height / 2, width, height, radius),
+                           [bevel] * 4, colors)
+    fx, fy, fz = rotate(rotation, 0, 0, 1)
+    center = 0.36 - fx * 1.5 - fy * 1.1
+    glow = 0.20 * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
+    inset = radius * 0.6                   # que no se salga por las esquinas redondeadas
+    clamp = lambda t: max(0.0, min(1.0, t))
+    snapshot.append_linear_gradient(
+        rect(-width / 2 + inset, -height / 2 + inset, width - 2 * inset, height - 2 * inset),
+        point(-width / 2, -height / 2), point(width / 2, height / 2),
+        stops((0, rgba(1, 1, 1, 0)), (clamp(center - 0.2), rgba(1, 1, 1, 0)),
+              (clamp(center - 0.03), rgba(1, 1, 1, glow)), (clamp(center + 0.03), rgba(1, 1, 1, glow)),
+              (clamp(center + 0.2), rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
 
 
 def homography(source: list, target: list) -> Gsk.Transform:
