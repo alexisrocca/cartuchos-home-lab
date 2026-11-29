@@ -317,11 +317,11 @@ class FrontCache:
             native = widget.get_native()
             if native is None:
                 continue
-            width = 100.0
-            scale = pixels / width
+            # Drawn directly at its size in pixels, never small and scaled up:
+            # GSK picks the cover's mipmap from the untransformed size, and
+            # scaling afterwards left it blocky.
             snap = Gtk.Snapshot()
-            snap.scale(scale, scale)
-            draw_front(snap, width, width * HEIGHT_RATIO, texture, title)
+            draw_front(snap, float(pixels), pixels * HEIGHT_RATIO, texture, title)
             node = snap.to_node()
             if node is None:
                 continue
