@@ -215,7 +215,8 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     snapshot.transform(homography(corners, screen))
     if front_texture is not None:
         snapshot.append_texture(front_texture, rect(-width / 2, -height / 2, width, height))
-        append_front_light(snapshot, width, height, rotation)
+        if pose.dim < 0.3:                 # en los oscurecidos no se ve
+            append_front_light(snapshot, width, height, rotation)
     else:
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
@@ -281,10 +282,8 @@ def side_spans(count: int) -> list[tuple[int, int]]:
     return [(start, start + per) for start in starts]
 
 
-def side_shade(rotation: list, nx: float, ny: float) -> Optional[float]:
+def side_shade(rotation: list, nx: float, ny: float) -> float:
     wx, wy, wz = rotate(rotation, nx, ny, 0)
-    if wz <= 0.02:
-        return None                        # mira para atrás: no se ve
     diffuse = max(0.0, wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2])
     spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 9
     return 0.09 + 0.46 * diffuse + 0.75 * spec
@@ -293,15 +292,21 @@ def side_shade(rotation: list, nx: float, ny: float) -> Optional[float]:
 def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, projected_back: list,
                     rotation: list, light: float) -> None:
     """The visible sides of the edge, each one a single shape (with its
-    corners) shaded by where it faces in 3D: diffuse plus specular."""
+    corners) shaded by where it faces in 3D: diffuse plus specular. A side
+    counts as visible when, on screen, its back edge sticks out past the
+    front one by about a pixel (with perspective, the angle alone lies)."""
     count = len(front)
     for (nx, ny), (start, end) in zip(SIDES, side_spans(count)):
-        shade = side_shade(rotation, nx, ny)
-        if shade is None:
+        fs, fe = projected_front[start % count], projected_front[end % count]
+        bs, be = projected_back[start % count], projected_back[end % count]
+        dx, dy = fe[0] - fs[0], fe[1] - fs[1]
+        length = math.hypot(dx, dy) or 1.0
+        out = ((bs[0] + be[0] - fs[0] - fe[0]) * dy - (bs[1] + be[1] - fs[1] - fe[1]) * dx) / (2 * length)
+        if out < 0.8:
             continue
         idx = [i % count for i in range(start, end + 1)]
         points = [projected_front[i] for i in idx] + [projected_back[i] for i in reversed(idx)]
-        v = shade * light
+        v = side_shade(rotation, nx, ny) * light
         snapshot.append_fill(polygon(points), Gsk.FillRule.WINDING, rgba(v * .94, v * .97, v * 1.08))
 
 
