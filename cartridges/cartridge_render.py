@@ -193,21 +193,24 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
               (1, rgba(.10 * light, .11 * light, .13 * light))))
     snapshot.pop()
 
-    # Frente: se dibuja plano en una textura (una vez por juego y tamaño) y en
-    # 3D solo se pone esa textura. Recortes y sombras bajo una transformación
-    # 3D dejaban costuras horizontales en la GPU.
-    # El oscurecido va por fuera de la transformación 3D, sobre lo ya
-    # proyectado: adentro obligaba a GSK a pasar el frente por una imagen
-    # intermedia que, con perspectiva, calculaba mal de tamaño.
+    # Frente: se dibuja plano en una textura (una vez por juego) y en
+    # perspectiva solo se pone esa textura. Recortes y sombras bajo una
+    # transformación 3D dejaban costuras horizontales en la GPU. El oscurecido
+    # va por fuera, sobre lo ya proyectado.
     front = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
     if pose.dim > 0.001:
         snapshot.push_color_matrix(*dim_matrix(pose.dim))
     snapshot.save()
-    snapshot.transform(transform.translate_3d(point3d(0, 0, thickness / 2)))
+    # El frente es un rectángulo plano: en vez de la transformación 3D se usa
+    # la homografía equivalente, que lleva el plano z=0 del cartucho al z=0 de
+    # la pantalla. Se ve igual, pero GSK, que en un repintado parcial invierte
+    # la transformación sobre puntos de pantalla con z=0 para saber qué parte
+    # dibujar, con la 3D caía fuera del plano y recortaba mal (las rayas
+    # abajo en los cartuchos de los costados al mover el mouse).
+    corners = [(-width / 2, -height / 2), (width / 2, -height / 2), (width / 2, height / 2), (-width / 2, height / 2)]
+    screen = [project(matrix, x, y, thickness / 2) for x, y in corners]
+    snapshot.transform(homography(corners, screen))
     if front is not None:
-        # Textura simple, no "escalada": GSK escala las otras pasándolas por
-        # una imagen intermedia recortada a lo visible y, con perspectiva y
-        # un repintado parcial (mover el mouse), calculaba mal ese recorte.
         snapshot.append_texture(front, rect(-width / 2, -height / 2, width, height))
     else:
         snapshot.translate(point(-width / 2, -height / 2))
@@ -216,6 +219,41 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     if pose.dim > 0.001:
         snapshot.pop()
     return bounds
+
+
+def homography(source: list, target: list) -> Gsk.Transform:
+    """Transform that maps four points of the z=0 plane onto four others
+    (also on z=0), as a 4x4 matrix that leaves z alone."""
+    rows, values = [], []
+    for (x, y), (u, v) in zip(source, target):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); values.append(u)
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y]); values.append(v)
+    a, b, c, d, e, f, g, h = solve(rows, values)
+    matrix = Graphene.Matrix()
+    matrix.init_from_float([a, d, 0, g,
+                            b, e, 0, h,
+                            0, 0, 1, 0,
+                            c, f, 0, 1])
+    return Gsk.Transform.new().matrix(matrix)
+
+
+def solve(rows: list, values: list) -> list:
+    """Gaussian elimination with partial pivoting (8x8 here)."""
+    n = len(values)
+    m = [row[:] + [value] for row, value in zip(rows, values)]
+    for col in range(n):
+        pivot = max(range(col, n), key=lambda r: abs(m[r][col]))
+        m[col], m[pivot] = m[pivot], m[col]
+        lead = m[col][col]
+        for r in range(col + 1, n):
+            factor = m[r][col] / lead
+            if factor:
+                for k in range(col, n + 1):
+                    m[r][k] -= factor * m[col][k]
+    result = [0.0] * n
+    for r in range(n - 1, -1, -1):
+        result[r] = (m[r][n] - sum(m[r][k] * result[k] for k in range(r + 1, n))) / m[r][r]
+    return result
 
 
 def dim_matrix(dim: float) -> tuple[Graphene.Matrix, Graphene.Vec4]:
