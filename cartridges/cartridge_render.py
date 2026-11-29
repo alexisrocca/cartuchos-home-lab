@@ -54,6 +54,17 @@ def rounded(x: float, y: float, w: float, h: float, radius: float) -> Gsk.Rounde
     return value
 
 
+def rounded_corners(x: float, y: float, w: float, h: float,
+                    top_left: float, top_right: float, bottom_right: float, bottom_left: float) -> Gsk.RoundedRect:
+    def size(r: float) -> Graphene.Size:
+        value = Graphene.Size()
+        value.init(r, r)
+        return value
+    value = Gsk.RoundedRect()
+    value.init(rect(x, y, w, h), size(top_left), size(top_right), size(bottom_right), size(bottom_left))
+    return value
+
+
 def stops(*pairs: tuple[float, Gdk.RGBA]) -> list[Gsk.ColorStop]:
     result = []
     for offset, color in pairs:
@@ -244,25 +255,28 @@ def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
             draw_placeholder_title(snapshot, title, lx, ly, lw, lh)
     snapshot.append_inset_shadow(label, rgba(0, 0, 0, .5), 0, 2, 0, 3)
     snapshot.pop()
-    # Contactos.
-    # Una ranura hundida con pocos pines dorados y anchos: rayas finas y
-    # pálidas se volvían un peine gris borroso al achicarse el cartucho.
-    slot_w, slot_h = width * 0.56, height * 0.042
-    slot_x, slot_y = (width - slot_w) / 2, height * 0.928
-    slot = rounded(slot_x, slot_y, slot_w, slot_h, slot_h * 0.3)
-    snapshot.push_rounded_clip(slot)
-    snapshot.append_color(rgba(.03, .035, .045, .85), rect(slot_x, slot_y, slot_w, slot_h))
-    pins = 12
-    pitch = slot_w / pins
-    pin_w, margin = pitch * 0.56, slot_h * 0.18
+    # Contactos: dedos dorados de borde de placa, con la punta redondeada,
+    # brillo metálico de costado a costado y una sombra corta que los apoya
+    # sobre el plástico. Sin ranura ni marco: pocos dedos y anchos para que
+    # se lean igual al achicarse el cartucho.
+    pins, row_w = 12, width * 0.56
+    pitch = row_w / pins
+    pin_w, pin_h = pitch * 0.62, height * 0.046
+    pins_x, pins_y = (width - row_w) / 2, height * 0.93
+    tip = pin_w * 0.42
     for i in range(pins):
-        px = slot_x + i * pitch + (pitch - pin_w) / 2
+        px = pins_x + i * pitch + (pitch - pin_w) / 2
+        finger = rounded_corners(px, pins_y, pin_w, pin_h, tip, tip, pin_w * 0.12, pin_w * 0.12)
+        snapshot.append_outset_shadow(finger, rgba(0, 0, 0, .45), 0, pin_h * 0.05, 0, pin_h * 0.07)
+        snapshot.push_rounded_clip(finger)
         snapshot.append_linear_gradient(
-            rect(px, slot_y + margin, pin_w, slot_h - margin), point(0, slot_y + margin), point(0, slot_y + slot_h),
-            stops((0, rgba(.95, .82, .5, 1)), (0.45, rgba(.80, .63, .32, 1)), (1, rgba(.55, .41, .18, 1))))
-    snapshot.append_inset_shadow(slot, rgba(0, 0, 0, .7), 0, slot_h * 0.12, slot_h * 0.25, 0)
-    snapshot.pop()
-    snapshot.append_outset_shadow(slot, rgba(1, 1, 1, .08), 0, slot_h * 0.06, 0, 0)
+            rect(px, pins_y, pin_w, pin_h), point(px, 0), point(px + pin_w, 0),
+            stops((0, rgba(.60, .44, .19, 1)), (0.3, rgba(.97, .85, .54, 1)), (0.55, rgba(.88, .72, .38, 1)),
+                  (1, rgba(.56, .40, .17, 1))))
+        snapshot.append_linear_gradient(
+            rect(px, pins_y, pin_w, pin_h), point(0, pins_y), point(0, pins_y + pin_h),
+            stops((0, rgba(1, 1, 1, .38)), (0.22, rgba(1, 1, 1, 0)), (0.7, rgba(0, 0, 0, 0)), (1, rgba(0, 0, 0, .28))))
+        snapshot.pop()
     # Brillo del plástico y borde.
     snapshot.append_linear_gradient(
         rect(0, 0, width, height), point(0, 0), point(width, height * .55),
