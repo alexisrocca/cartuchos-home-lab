@@ -325,11 +325,9 @@ class CoverFlow(Gtk.Widget):
             poses.append((a, index, game, Pose(
                 origin_x=ox, origin_y=oy, width=width, perspective=width * 6,
                 x=d * width * self.SPACING, z=-a * width * self.DEPTH,
-                # Toda la escena sigue al mouse (el del centro más). Si solo se
-                # moviera el del centro, GTK repintaría solo esa zona y, con
-                # perspectiva, recortaba mal a los de al lado.
-                rot_y=-side * near * 40 - focus * 12 + (focus * 22 + near * 8) * px,
-                rot_x=focus * 4 - (focus * 12 + near * 5) * py,
+                # Solo el del centro sigue al mouse.
+                rot_y=-side * near * 40 - focus * 12 + focus * px * 22,
+                rot_x=focus * 4 - focus * py * 12,
                 scale=1 - near * 0.18,
                 dim=min(0.96, near * 0.45 + max(0.0, a - 1.6) * 0.55))))
         self.hits = []
