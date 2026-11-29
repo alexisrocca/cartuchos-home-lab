@@ -284,8 +284,8 @@ def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, 
         if wz <= 0.02:
             continue                       # mira para atrás: no se ve
         diffuse = max(0.0, wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2])
-        spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 18
-        shade = 0.11 + 0.30 * diffuse + 0.42 * spec
+        spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 9
+        shade = 0.09 + 0.46 * diffuse + 0.75 * spec
         j = (i + 1) % len(front)
         quad = [projected_front[i], projected_front[j], projected_back[j], projected_back[i]]
         levels.setdefault(int(shade * 40), []).append(quad)
@@ -311,7 +311,7 @@ def draw_front_light(snapshot: Gtk.Snapshot, front: list, projected_front: list,
     a = project(matrix, -width / 2, -height / 2, thickness / 2)
     b = project(matrix, width / 2, height / 2, thickness / 2)
     center = 0.36 - fx * 1.5 - fy * 1.1
-    glow = 0.13 * light * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
+    glow = 0.22 * light * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
     path = polygon(projected_front)
     snapshot.push_fill(path, Gsk.FillRule.WINDING)
     snapshot.append_linear_gradient(
@@ -319,9 +319,10 @@ def draw_front_light(snapshot: Gtk.Snapshot, front: list, projected_front: list,
              max(p[0] for p in projected_front) - min(p[0] for p in projected_front),
              max(p[1] for p in projected_front) - min(p[1] for p in projected_front)),
         point(*a), point(*b),
-        stops((0, rgba(1, 1, 1, 0)), (max(0.0, min(1.0, center - 0.16)), rgba(1, 1, 1, 0)),
-              (max(0.0, min(1.0, center)), rgba(1, 1, 1, glow)),
-              (max(0.0, min(1.0, center + 0.16)), rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
+        stops((0, rgba(1, 1, 1, 0)), (max(0.0, min(1.0, center - 0.2)), rgba(1, 1, 1, 0)),
+              (max(0.0, min(1.0, center - 0.03)), rgba(1, 1, 1, glow)),
+              (max(0.0, min(1.0, center + 0.03)), rgba(1, 1, 1, glow)),
+              (max(0.0, min(1.0, center + 0.2)), rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
     snapshot.pop()
     # Bisel: cada segmento del borde del frente según su normal (mitad canto,
     # mitad frente), agrupados en pocos trazos.
@@ -335,12 +336,12 @@ def draw_front_light(snapshot: Gtk.Snapshot, front: list, projected_front: list,
             lit.move_to(*projected_front[i]); lit.line_to(*projected_front[j]); any_lit = True
         elif d < 0.25:
             dark.move_to(*projected_front[i]); dark.line_to(*projected_front[j]); any_dark = True
-    stroke = Gsk.Stroke.new(1.2)
+    stroke = Gsk.Stroke.new(max(1.0, width * 0.006))
     stroke.set_line_cap(Gsk.LineCap.ROUND)
     if any_lit:
-        snapshot.append_stroke(lit.to_path(), stroke, rgba(1, 1, 1, .30 * light))
+        snapshot.append_stroke(lit.to_path(), stroke, rgba(1, 1, 1, .45 * light))
     if any_dark:
-        snapshot.append_stroke(dark.to_path(), stroke, rgba(0, 0, 0, .35 * light))
+        snapshot.append_stroke(dark.to_path(), stroke, rgba(0, 0, 0, .45 * light))
 
 
 def homography(source: list, target: list) -> Gsk.Transform:
