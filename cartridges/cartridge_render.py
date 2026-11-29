@@ -1,0 +1,253 @@
+"""Draws a game as a 3D cartridge (cover as the label) with GSK.
+
+The cartridge is a rounded slab: a front face with grip, label and contacts,
+and an edge that follows the rounded outline. The edge is the silhouette of
+the slab (convex hull of the outline projected at the front and back depth),
+filled as one path, so it stays continuous from any angle.
+
+Everything scales from the cartridge width; positions and angles come from the
+caller (carousel, shelf, tiles), so this module knows nothing about layout.
+"""
+
+import math
+from dataclasses import dataclass
+from typing import Optional
+
+from gi.repository import Gdk, Graphene, Gsk, Gtk
+
+HEIGHT_RATIO = 1.625      # alto / ancho (etiqueta 2:3 + carcasa)
+THICKNESS_RATIO = 0.15    # espesor / ancho
+LABEL_INSET = 0.075       # margen lateral de la etiqueta / ancho
+LABEL_TOP = 0.125         # comienzo de la etiqueta / alto
+
+
+def rgba(r: float, g: float, b: float, a: float = 1.0) -> Gdk.RGBA:
+    color = Gdk.RGBA()
+    color.red, color.green, color.blue, color.alpha = r, g, b, a
+    return color
+
+
+# Los init() de Graphene/GSK devuelven un puntero al mismo struct: hay que
+# quedarse con el objeto creado, no con lo que devuelve init() (si el temporal
+# se libera, el valor queda apuntando a memoria liberada).
+def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
+    value = Graphene.Rect()
+    value.init(x, y, w, h)
+    return value
+
+
+def point(x: float, y: float) -> Graphene.Point:
+    value = Graphene.Point()
+    value.init(x, y)
+    return value
+
+
+def point3d(x: float, y: float, z: float) -> Graphene.Point3D:
+    value = Graphene.Point3D()
+    value.init(x, y, z)
+    return value
+
+
+def rounded(x: float, y: float, w: float, h: float, radius: float) -> Gsk.RoundedRect:
+    value = Gsk.RoundedRect()
+    value.init_from_rect(rect(x, y, w, h), radius)
+    return value
+
+
+def stops(*pairs: tuple[float, Gdk.RGBA]) -> list[Gsk.ColorStop]:
+    result = []
+    for offset, color in pairs:
+        stop = Gsk.ColorStop()
+        stop.offset, stop.color = offset, color
+        result.append(stop)
+    return result
+
+
+@dataclass
+class Pose:
+    """Where and how a cartridge is drawn, in the coordinates of the widget."""
+    origin_x: float          # punto de fuga (centro de la perspectiva)
+    origin_y: float
+    x: float = 0.0           # desplazamiento desde el origen, en el plano
+    y: float = 0.0
+    z: float = 0.0           # profundidad (negativo = más lejos)
+    width: float = 160.0
+    rot_y: float = 0.0       # grados
+    rot_x: float = 0.0
+    scale: float = 1.0
+    dim: float = 0.0         # 0 = normal, 1 = negro
+    perspective: float = 1000.0
+    shadow: bool = True
+
+
+def outline(width: float, height: float, radius: float, steps: int = 4) -> list[tuple[float, float]]:
+    """Points of a rounded rectangle centered on the origin."""
+    w2, h2 = width / 2, height / 2
+    corners = ((w2 - radius, -h2 + radius, -90), (w2 - radius, h2 - radius, 0),
+               (-w2 + radius, h2 - radius, 90), (-w2 + radius, -h2 + radius, 180))
+    points = []
+    for cx, cy, start in corners:
+        for i in range(steps + 1):
+            angle = math.radians(start + 90 * i / steps)
+            points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+    return points
+
+
+def convex_hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def base_transform(pose: Pose) -> Gsk.Transform:
+    transform = Gsk.Transform.new().translate(point(pose.origin_x, pose.origin_y))
+    transform = transform.perspective(pose.perspective)
+    transform = transform.translate_3d(point3d(pose.x, pose.y, pose.z))
+    transform = transform.rotate_3d(pose.rot_y, Graphene.Vec3.y_axis())
+    transform = transform.rotate_3d(pose.rot_x, Graphene.Vec3.x_axis())
+    return transform.scale(pose.scale, pose.scale)
+
+
+def project(matrix: Graphene.Matrix, x: float, y: float, z: float) -> tuple[float, float]:
+    vec = Graphene.Vec4()
+    vec.init(x, y, z, 1.0)
+    v = matrix.transform_vec4(vec)
+    w = v.get_w() or 1e-6
+    return v.get_x() / w, v.get_y() / w
+
+
+def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Texture],
+                   title: str = "") -> Graphene.Rect:
+    """Draws the cartridge and returns its bounding box on screen (for clicks)."""
+    width = pose.width
+    height = width * HEIGHT_RATIO
+    thickness = width * THICKNESS_RATIO
+    radius = width * 0.045
+    transform = base_transform(pose)
+    matrix = transform.to_matrix()
+
+    front = outline(width, height, radius)
+    projected_front = [project(matrix, x, y, thickness / 2) for x, y in front]
+    projected_back = [project(matrix, x, y, -thickness / 2) for x, y in front]
+    hull = convex_hull(projected_front + projected_back)
+    xs = [p[0] for p in hull]
+    ys = [p[1] for p in hull]
+    bounds = rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+
+    light = 1.0 - pose.dim
+
+    # Sombra en el piso: una elipse difusa bajo la base del cartucho.
+    if pose.shadow and light > 0.05:
+        base = [project(matrix, x, height / 2, z) for x in (-width / 2, width / 2) for z in (-thickness / 2, thickness / 2)]
+        bx = sum(p[0] for p in base) / 4
+        by = max(p[1] for p in base)
+        span = max(p[0] for p in base) - min(p[0] for p in base)
+        shadow_h = max(6.0, span * 0.16)
+        snapshot.push_blur(max(4.0, span * 0.06))
+        snapshot.append_radial_gradient(
+            rect(bx - span * 0.6, by - shadow_h * 0.4, span * 1.2, shadow_h),
+            point(bx, by + shadow_h * 0.1), span * 0.5, shadow_h * 0.5, 0, 1,
+            stops((0, rgba(0, 0, 0, 0.55 * light)), (1, rgba(0, 0, 0, 0))))
+        snapshot.pop()
+
+    # Canto: la silueta de la pieza, con luz de arriba.
+    builder = Gsk.PathBuilder.new()
+    builder.move_to(*hull[0])
+    for vertex in hull[1:]:
+        builder.line_to(*vertex)
+    builder.close()
+    path = builder.to_path()
+    snapshot.push_fill(path, Gsk.FillRule.WINDING)
+    snapshot.append_linear_gradient(
+        bounds, point(0, bounds.get_y()), point(0, bounds.get_y() + bounds.get_height()),
+        stops((0, rgba(.30 * light, .32 * light, .37 * light)), (0.55, rgba(.16 * light, .17 * light, .20 * light)),
+              (1, rgba(.10 * light, .11 * light, .13 * light))))
+    snapshot.pop()
+
+    # Frente, dibujado en el plano del cartucho.
+    snapshot.save()
+    snapshot.transform(transform.translate_3d(point3d(0, 0, thickness / 2)))
+    x0, y0 = -width / 2, -height / 2
+    body = rounded(x0, y0, width, height, radius)
+    snapshot.push_rounded_clip(body)
+    snapshot.append_linear_gradient(
+        rect(x0, y0, width, height), point(x0, y0), point(x0 + width * .4, y0 + height),
+        stops((0, rgba(.28, .30, .35)), (0.4, rgba(.17, .18, .21)), (1, rgba(.11, .12, .15))))
+    # Agarre estriado.
+    grip_y, grip_h = y0 + height * 0.03, height * 0.065
+    step = max(2.0, width * 0.034)
+    gx = x0 + width * 0.16
+    while gx < x0 + width * 0.84:
+        snapshot.append_color(rgba(0, 0, 0, .45), rect(gx, grip_y, step * 0.25, grip_h))
+        snapshot.append_color(rgba(1, 1, 1, .13), rect(gx + step * 0.25, grip_y, step * 0.25, grip_h))
+        gx += step
+    # Etiqueta (la carátula), hundida en la carcasa.
+    lx, ly = x0 + width * LABEL_INSET, y0 + height * LABEL_TOP
+    lw = width * (1 - 2 * LABEL_INSET)
+    lh = lw * 1.5
+    label = rounded(lx, ly, lw, lh, max(1.5, width * 0.018))
+    snapshot.append_outset_shadow(label, rgba(1, 1, 1, .10), 0, -1, 0, 0)
+    snapshot.push_rounded_clip(label)
+    if texture is not None:
+        snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.TRILINEAR, cover_rect(texture, lx, ly, lw, lh))
+    else:
+        snapshot.append_color(rgba(.20, .23, .30), rect(lx, ly, lw, lh))
+        if title:
+            draw_placeholder_title(snapshot, title, lx, ly, lw, lh)
+    snapshot.append_inset_shadow(label, rgba(0, 0, 0, .5), 0, 2, 0, 3)
+    snapshot.pop()
+    # Contactos.
+    pins_y, pins_h = y0 + height * 0.955, height * 0.024
+    px = x0 + width * 0.24
+    pin = max(1.5, width * 0.016)
+    while px < x0 + width * 0.76:
+        snapshot.append_color(rgba(.77, .64, .37, .6), rect(px, pins_y, pin, pins_h))
+        px += pin * 2
+    # Brillo del plástico y borde.
+    snapshot.append_linear_gradient(
+        rect(x0, y0, width, height), point(x0, y0), point(x0 + width, y0 + height * .55),
+        stops((0, rgba(1, 1, 1, .15)), (0.28, rgba(1, 1, 1, .04)), (0.42, rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
+    snapshot.append_inset_shadow(body, rgba(1, 1, 1, .10), 0, 1, 0, 0)
+    if pose.dim > 0.001:
+        snapshot.append_color(rgba(.024, .03, .05, pose.dim), rect(x0, y0, width, height))
+    snapshot.pop()
+    snapshot.restore()
+    return bounds
+
+
+def cover_rect(texture: Gdk.Texture, x: float, y: float, w: float, h: float) -> Graphene.Rect:
+    """Rect that covers (x, y, w, h) keeping the texture's aspect ratio."""
+    tw, th = texture.get_width(), texture.get_height()
+    scale = max(w / tw, h / th)
+    sw, sh = tw * scale, th * scale
+    return rect(x + (w - sw) / 2, y + (h - sh) / 2, sw, sh)
+
+
+def draw_placeholder_title(snapshot: Gtk.Snapshot, title: str, x: float, y: float, w: float, h: float) -> None:
+    from gi.repository import Pango  # pylint: disable=import-outside-toplevel
+    layout = Pango.Layout.new(Gtk.Label().get_pango_context())
+    layout.set_text(title, -1)
+    layout.set_width(int((w - 8) * Pango.SCALE))
+    layout.set_alignment(Pango.Alignment.CENTER)
+    layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+    font = Pango.FontDescription.from_string(f"Sans Bold {max(6, int(w / 9))}")
+    layout.set_font_description(font)
+    _ink, logical = layout.get_pixel_extents()
+    snapshot.save()
+    snapshot.translate(point(x + 4, y + (h - logical.height) / 2))
+    snapshot.append_layout(layout, rgba(1, 1, 1, .9))
+    snapshot.restore()

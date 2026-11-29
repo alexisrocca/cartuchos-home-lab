@@ -23,6 +23,8 @@ install_data(
     'game.py',
     'game_cover.py',
     'cover_picker.py',
+    'cartridge_render.py',
+    'library_home.py',
     'remote_progress.py',
     'remote_catalog.py',
     'remote_migration.py',

@@ -131,7 +131,10 @@ class Game(Gtk.Box):
 
     def launch(self) -> None:
         if self.remote_app:
-            shared.win.show_details_page(self)
+            if getattr(shared.win, "home", None) is not None:
+                shared.win.home.launch_started(self)
+            else:
+                shared.win.show_details_page(self)
             shared.win.remote_progress.start(self, StreamSettings.from_game(self))
             return
         self.last_played = int(time())

@@ -932,3 +932,240 @@ msgstr "Volvé a importar el juego desde el Home Lab configurado."
 #: cartridges/remote_stream.py
 msgid "Hermes returned an invalid game session ID."
 msgstr "Hermes devolvió un identificador de sesión no válido."
+
+msgid "Never played"
+msgstr "Sin jugar"
+
+msgid "Played today"
+msgstr "Jugado hoy"
+
+msgid "Played yesterday"
+msgstr "Jugado ayer"
+
+msgid "Played {} days ago"
+msgstr "Jugado hace {} días"
+
+msgid "Wake up"
+msgstr "Despertar"
+
+msgid "on"
+msgstr "encendido"
+
+msgid "off"
+msgstr "apagado"
+
+msgid "waking up…"
+msgstr "despertando…"
+
+msgid "Configure a wake command in Preferences."
+msgstr "Configurá un comando para despertar en Preferencias."
+
+msgid "Resolution"
+msgstr "Resolución"
+
+msgid "Video codec"
+msgstr "Códec de video"
+
+msgid "Frames per second"
+msgstr "Cuadros por segundo"
+
+msgid "Bitrate (kbps)"
+msgstr "Tasa de bits (kbps)"
+
+msgid "Window"
+msgstr "Ventana"
+
+msgid "Borderless"
+msgstr "Sin bordes"
+
+msgid "Fullscreen"
+msgstr "Pantalla completa"
+
+msgid "Windowed"
+msgstr "En ventana"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Client default"
+msgstr "Lo que use el cliente"
+
+msgid "Stereo"
+msgstr "Estéreo"
+
+msgid "5.1 surround"
+msgstr "Envolvente 5.1"
+
+msgid "7.1 surround"
+msgstr "Envolvente 7.1"
+
+msgid "Relative mouse"
+msgstr "Mouse relativo"
+
+msgid "Wolf app"
+msgstr "App de Wolf"
+
+msgid "Edit name, cover and more…"
+msgstr "Editar nombre, carátula y más…"
+
+msgid "Preparing…"
+msgstr "Preparando…"
+
+msgid "Could not open the game"
+msgstr "No se pudo abrir el juego"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Carousel"
+msgstr "Carrusel"
+
+msgid "All"
+msgstr "Todos"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "No games yet"
+msgstr "Todavía no hay juegos"
+
+msgid "Use Import from Home Lab in the main menu."
+msgstr "Usá «Importar del Home Lab» en el menú principal."
+
+msgid "Choose a Cover"
+msgstr "Elegir carátula"
+
+msgid "Search SteamGridDB"
+msgstr "Buscar en SteamGridDB"
+
+msgid "Add a SteamGridDB API key in Preferences → SteamGridDB to browse covers."
+msgstr "Agregá una clave de la API de SteamGridDB en Preferencias → SteamGridDB para ver carátulas."
+
+msgid "Searching…"
+msgstr "Buscando…"
+
+msgid "Could not search SteamGridDB: {}"
+msgstr "No se pudo buscar en SteamGridDB: {}"
+
+msgid "No games found. Try another name."
+msgstr "No se encontraron juegos. Probá con otro nombre."
+
+msgid "Loading covers…"
+msgstr "Cargando carátulas…"
+
+msgid "Could not load covers: {}"
+msgstr "No se pudieron cargar las carátulas: {}"
+
+msgid "Steam (official)"
+msgstr "Steam (oficial)"
+
+msgid "This game has no 600×900 covers on SteamGridDB."
+msgstr "Este juego no tiene carátulas de 600×900 en SteamGridDB."
+
+msgid "Click a cover to use it."
+msgstr "Hacé clic en una carátula para usarla."
+
+msgid "Downloading…"
+msgstr "Descargando…"
+
+msgid "Could not download the cover: {}"
+msgstr "No se pudo descargar la carátula: {}"
+
+msgid "Wolf app (streams from the Home Lab)"
+msgstr "App de Wolf (se transmite desde el Home Lab)"
+
+msgid "Optional Steam game ID"
+msgstr "ID de Steam (opcional)"
+
+msgid "Use relative mouse for this game"
+msgstr "Usar mouse relativo en este juego"
+
+msgid "Streaming"
+msgstr "Transmisión"
+
+msgid "The Steam game ID must be a number."
+msgstr "El ID de Steam tiene que ser un número."
+
+msgid "Home Lab"
+msgstr "Home Lab"
+
+msgid "Wolf server"
+msgstr "Servidor Wolf"
+
+msgid "Wolf server address"
+msgstr "Dirección del servidor Wolf"
+
+msgid "Moonlight client on this computer"
+msgstr "Cliente Moonlight en esta computadora"
+
+msgid "Optional wake command"
+msgstr "Comando para despertar (opcional)"
+
+msgid "SSH destination for the game catalog"
+msgstr "Destino SSH del catálogo de juegos"
+
+msgid "Optional Steam game readiness executable"
+msgstr "Chequeo de juego listo para Steam (opcional)"
+
+msgid "Wolf HTTP port"
+msgstr "Puerto HTTP de Wolf"
+
+msgid "Tuya plug"
+msgstr "Enchufe Tuya"
+
+msgid "The wake command (home-lab-wake) uses this plug to power on the server when Wake-on-LAN cannot reach it."
+msgstr "El comando para despertar (home-lab-wake) usa este enchufe para prender el servidor cuando Wake-on-LAN no llega."
+
+msgid "Tuya HTTPS API endpoint"
+msgstr "Endpoint HTTPS de la API de Tuya"
+
+msgid "Tuya device ID"
+msgstr "ID del dispositivo Tuya"
+
+msgid "Tuya switch code"
+msgstr "Código del interruptor Tuya"
+
+msgid "Tuya access ID"
+msgstr "Access ID de Tuya"
+
+msgid "Tuya access secret"
+msgstr "Access secret de Tuya"
+
+msgid "Save credentials in the desktop keyring"
+msgstr "Guardar credenciales en el llavero"
+
+msgid "Enter the endpoint, device ID and both credentials."
+msgstr "Completá el endpoint, el ID del dispositivo y las dos credenciales."
+
+msgid "Tuya credentials saved."
+msgstr "Credenciales de Tuya guardadas."
+
+msgid "Open Cartridges in fullscreen"
+msgstr "Abrir Cartuchos en pantalla completa"
+
+msgid "The wake command has invalid quoting."
+msgstr "El comando para despertar tiene comillas mal cerradas."
+
+msgid "The wake command is empty."
+msgstr "El comando para despertar está vacío."
+
+msgid "The Home Lab is offline. Check the server or configure wake-up."
+msgstr "El Home Lab está apagado. Revisá el servidor o configurá cómo despertarlo."
+
+msgid "The Home Lab did not become available in time."
+msgstr "El Home Lab no respondió a tiempo."
+
+msgid "Configure the Wolf host and client in Preferences → Home Lab."
+msgstr "Configurá el servidor Wolf y el cliente en Preferencias → Home Lab."
+
+msgid "Enter a hostname or IP address without a URL or port."
+msgstr "Ingresá un nombre de host o una IP, sin URL ni puerto."
+
+msgid "The Steam game must be a number."
+msgstr "El juego de Steam tiene que ser un número."
+
+msgid "The stream did not deliver a video frame."
+msgstr "La transmisión no mandó ningún cuadro de video."
+
+msgid "Choose a Cover Online"
+msgstr "Elegir carátula en internet"

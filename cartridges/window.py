@@ -23,6 +23,7 @@ from sys import platform
 from typing import Any, Optional
 
 from cartridges import shared
+from cartridges.library_home import LibraryHome
 from cartridges.remote_progress import LaunchProgress
 from cartridges.game import Game
 from cartridges.game_cover import GameCover
@@ -246,6 +247,11 @@ class CartridgesWindow(Adw.ApplicationWindow):
         if shared.PROFILE == "development":
             self.add_css_class("devel")
 
+        # La biblioteca del Home Lab reemplaza la grilla y la barra lateral.
+        self.home = LibraryHome(self)
+        self.library_page.set_child(self.home)
+        self.home.schedule_refresh()
+
         # Connect search entries
         self.search_bar.connect_entry(self.search_entry)
         self.hidden_search_bar.connect_entry(self.hidden_search_entry)
@@ -289,6 +295,8 @@ class CartridgesWindow(Adw.ApplicationWindow):
         (self.hidden_library if hidden else self.library).invalidate_filter()
 
     def set_library_child(self) -> None:
+        if getattr(self, "home", None) is not None:
+            self.home.schedule_refresh()
         child, hidden_child = self.notice_empty, self.hidden_notice_empty
 
         for game in shared.store:

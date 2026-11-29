@@ -110,9 +110,15 @@ class LaunchProgress:
         self.action.set_sensitive(True)
         self.refresh()
 
+    def notify_home(self, key, detail=""):
+        home = getattr(self.window, "home", None)
+        if home is not None:
+            home.launch_event(key, detail)
+
     def event(self, key, detail):
         if not self.pending:
             return
+        self.notify_home(key, detail)
         if key == "error":
             self.fail(detail)
             return
@@ -133,4 +139,8 @@ class LaunchProgress:
         self.process = None
         if self.pending:
             self.fail("La conexión terminó antes de mostrar el juego.")
+            self.notify_home("error", "La conexión terminó antes de mostrar el juego.")
+        home = getattr(self.window, "home", None)
+        if home is not None:
+            home.launch_finished(self.error)
         self.refresh()
