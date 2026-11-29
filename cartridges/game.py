@@ -17,6 +17,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import logging
 import shlex
 from pathlib import Path
 from time import time
@@ -135,7 +136,13 @@ class Game(Gtk.Box):
                 shared.win.home.launch_started(self)
             else:
                 shared.win.show_details_page(self)
-            shared.win.remote_progress.start(self, StreamSettings.from_game(self))
+            try:
+                shared.win.remote_progress.start(self, StreamSettings.from_game(self))
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                # Que nunca quede en "Preparando…" sin decir qué pasó.
+                logging.exception("Could not start %s", self.name)
+                if getattr(shared.win, "home", None) is not None:
+                    shared.win.home.launch_finished(str(error) or type(error).__name__)
             return
         self.last_played = int(time())
         self.save()

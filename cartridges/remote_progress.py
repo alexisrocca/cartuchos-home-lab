@@ -70,7 +70,11 @@ class LaunchProgress:
 
     def start(self, game, settings):
         if self.process:
-            shared.win.toast_overlay.add_toast(Adw.Toast.new("Ya hay una conexión del Home Lab en curso."))
+            message = "Ya hay una conexión del Home Lab en curso."
+            shared.win.toast_overlay.add_toast(Adw.Toast.new(message))
+            home = getattr(self.window, "home", None)
+            if home is not None:
+                home.launch_finished(message)
             return
         self.game = game
         self.error = None

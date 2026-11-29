@@ -251,6 +251,10 @@ class CartridgesWindow(Adw.ApplicationWindow):
         self.home = LibraryHome(self)
         self.library_page.set_child(self.home)
         self.home.schedule_refresh()
+        # El que abre los juegos del Home Lab. Antes se creaba al abrir la
+        # página de detalles, que la biblioteca nueva ya no abre: sin esto,
+        # Jugar quedaba en "Preparando…" para siempre.
+        self.remote_progress = LaunchProgress(self)
 
         # Connect search entries
         self.search_bar.connect_entry(self.search_entry)
@@ -407,8 +411,6 @@ class CartridgesWindow(Adw.ApplicationWindow):
             self.set_focus(self.details_view_play_button)
 
         self.set_details_view_opacity()
-        if not hasattr(self, "remote_progress"):
-            self.remote_progress = LaunchProgress(self)
         self.remote_progress.refresh()
 
     def set_details_view_opacity(self, *_args: Any) -> None:
