@@ -332,7 +332,7 @@ class CoverFlow(Gtk.Widget):
         self.hits = []
         for _a, index, game, pose in sorted(poses, key=lambda item: -item[0]):
             bounds = draw_cartridge(snapshot, pose, TEXTURES.get(game), game.name,
-                                    self, self.get_scale_factor() * 1.6)
+                                    self, self.get_scale_factor() * 1.25)
             self.hits.append((index, bounds))
 
     def _clicked(self, _gesture, _n, x: float, y: float) -> None:
@@ -435,7 +435,7 @@ class Shelf(Gtk.Widget):
                         y=-lift * 10, z=lift * 14, rot_y=-12 + lift * 6, rot_x=10 - lift * 4,
                         scale=1 + lift * 0.14, dim=0.4 * (1 - lift))
             self.hits.append((index, draw_cartridge(snapshot, pose, TEXTURES.get(game), game.name,
-                                    self, self.get_scale_factor() * 1.6)))
+                                    self, self.get_scale_factor() * 1.25)))
 
     def _index_at(self, x: float, y: float) -> int:
         for index, bounds in self.hits:
@@ -495,7 +495,7 @@ class CartridgeTile(Gtk.Widget):
                     perspective=700, y=-self.lift * 8, rot_y=-14 * (1 - self.lift),
                     scale=1 + self.lift * 0.05, dim=0.0)
         draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name,
-                       self, self.get_scale_factor() * 1.6)
+                       self, self.get_scale_factor() * 1.25)
 
 
 # ------------------------------------------------------ estado del Home Lab
@@ -734,7 +734,7 @@ class SpinningCartridge(Gtk.Widget):
         pose = Pose(origin_x=self.get_width() / 2, origin_y=self.get_height() / 2, width=160, perspective=900,
                     rot_y=math.sin(t * 1.25) * 18 - 3, y=-3 - math.sin(t * 2.5) * 3)
         draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name,
-                       self, self.get_scale_factor() * 1.6)
+                       self, self.get_scale_factor() * 1.25)
 
 
 # --------------------------------------------------------------- vista -----

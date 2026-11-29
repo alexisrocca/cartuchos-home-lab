@@ -192,7 +192,7 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     if pose.dim > 0.001:
         snapshot.push_color_matrix(*dim_matrix(pose.dim))
     if front is not None:
-        snapshot.append_scaled_texture(front, Gsk.ScalingFilter.TRILINEAR, front_rect)
+        snapshot.append_scaled_texture(front, Gsk.ScalingFilter.LINEAR, front_rect)
     else:
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
