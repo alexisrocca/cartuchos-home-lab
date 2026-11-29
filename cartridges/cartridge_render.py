@@ -285,8 +285,9 @@ def side_spans(count: int) -> list[tuple[int, int]]:
 def side_shade(rotation: list, nx: float, ny: float) -> float:
     wx, wy, wz = rotate(rotation, nx, ny, 0)
     diffuse = max(0.0, wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2])
-    spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 9
-    return 0.09 + 0.46 * diffuse + 0.75 * spec
+    # Plástico mate: brillo especular ancho y suave, nada de reflejo de vidrio.
+    spec = max(0.0, wx * HALF[0] + wy * HALF[1] + wz * HALF[2]) ** 3
+    return 0.09 + 0.48 * diffuse + 0.22 * spec
 
 
 def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, projected_back: list,
@@ -320,22 +321,25 @@ def append_front_light(snapshot: Gtk.Snapshot, width: float, height: float, rota
     for nx, ny in SIDES:
         wx, wy, wz = rotate(rotation, nx * 0.7, ny * 0.7, 0.7)
         d = wx * LIGHT[0] + wy * LIGHT[1] + wz * LIGHT[2]
-        colors.append(rgba(1, 1, 1, min(.5, (d - .45) * 1.4)) if d > .45 else rgba(0, 0, 0, min(.5, (.45 - d) * 1.2)))
+        colors.append(rgba(1, 1, 1, min(.32, (d - .45) * 1.0)) if d > .45 else rgba(0, 0, 0, min(.4, (.45 - d) * 1.0)))
     bevel = max(1.0, width * 0.007)
     radius = width * 0.045
-    snapshot.append_border(rounded(-width / 2, -height / 2, width, height, radius),
-                           [bevel] * 4, colors)
+    body = rounded(-width / 2, -height / 2, width, height, radius)
+    # Brillo de plástico mate: una luz ancha y muy suave que se corre al girar
+    # el cartucho, en todo el frente (recortada a sus esquinas redondeadas).
     fx, fy, fz = rotate(rotation, 0, 0, 1)
-    center = 0.36 - fx * 1.5 - fy * 1.1
-    glow = 0.20 * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
-    inset = radius * 0.6                   # que no se salga por las esquinas redondeadas
+    center = 0.3 - fx * 1.4 - fy * 1.0
+    glow = 0.075 * (0.6 + 0.4 * max(0.0, fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2]))
     clamp = lambda t: max(0.0, min(1.0, t))
+    snapshot.push_rounded_clip(body)
     snapshot.append_linear_gradient(
-        rect(-width / 2 + inset, -height / 2 + inset, width - 2 * inset, height - 2 * inset),
+        rect(-width / 2, -height / 2, width, height),
         point(-width / 2, -height / 2), point(width / 2, height / 2),
-        stops((0, rgba(1, 1, 1, 0)), (clamp(center - 0.2), rgba(1, 1, 1, 0)),
-              (clamp(center - 0.03), rgba(1, 1, 1, glow)), (clamp(center + 0.03), rgba(1, 1, 1, glow)),
-              (clamp(center + 0.2), rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
+        stops((0, rgba(1, 1, 1, glow * clamp(1 - abs(center) / 0.55))),
+              (clamp(center), rgba(1, 1, 1, glow)),
+              (1, rgba(1, 1, 1, glow * clamp(1 - abs(1 - center) / 0.55)))))
+    snapshot.pop()
+    snapshot.append_border(body, [bevel] * 4, colors)
 
 
 def homography(source: list, target: list) -> Gsk.Transform:
@@ -373,6 +377,30 @@ def solve(rows: list, values: list) -> list:
     return result
 
 
+_GRAIN: list = []
+
+
+def grain_texture() -> Gdk.Texture:
+    """Speckles of light and shade, almost transparent, that tile seamlessly:
+    the matte texture of the plastic. Made once."""
+    if not _GRAIN:
+        import random  # pylint: disable=import-outside-toplevel
+        rng = random.Random(7)
+        size = 96
+        data = bytearray()
+        for _ in range(size * size):
+            value = rng.random()
+            if value < 0.5:                # oscuro
+                alpha = int((0.5 - value) * 2 * 40)
+                data += bytes((0, 0, 0, alpha))
+            else:                          # claro
+                alpha = int((value - 0.5) * 2 * 22)
+                data += bytes((alpha, alpha, alpha, alpha))   # premultiplicado
+        _GRAIN.append(Gdk.MemoryTexture.new(size, size, Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED,
+                                            GLib.Bytes.new(bytes(data)), size * 4))
+    return _GRAIN[0]
+
+
 def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
                texture: Optional[Gdk.Texture], title: str) -> None:
     """The front face, flat, from (0, 0) to (width, height)."""
@@ -382,6 +410,12 @@ def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
     snapshot.append_linear_gradient(
         rect(0, 0, width, height), point(0, 0), point(width * .4, height),
         stops((0, rgba(.28, .30, .35)), (0.4, rgba(.17, .18, .21)), (1, rgba(.11, .12, .15))))
+    # Grano del plástico (texturado mate), con un tamaño de grano proporcional
+    # al cartucho para que se vea igual a cualquier escala.
+    tile = width / 3.5
+    snapshot.push_repeat(rect(0, 0, width, height), rect(0, 0, tile, tile))
+    snapshot.append_texture(grain_texture(), rect(0, 0, tile, tile))
+    snapshot.pop()
     # Agarre estriado.
     grip_y, grip_h = height * 0.03, height * 0.065
     step = max(2.0, width * 0.034)
@@ -430,7 +464,7 @@ def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
     # Brillo del plástico y borde.
     snapshot.append_linear_gradient(
         rect(0, 0, width, height), point(0, 0), point(width, height * .55),
-        stops((0, rgba(1, 1, 1, .15)), (0.28, rgba(1, 1, 1, .04)), (0.42, rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
+        stops((0, rgba(1, 1, 1, .08)), (0.45, rgba(1, 1, 1, .02)), (0.7, rgba(1, 1, 1, 0)), (1, rgba(1, 1, 1, 0))))
     snapshot.append_inset_shadow(body, rgba(1, 1, 1, .10), 0, 1, 0, 0)
     snapshot.pop()
 
