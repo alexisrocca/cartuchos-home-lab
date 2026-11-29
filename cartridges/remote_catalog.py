@@ -38,6 +38,9 @@ class CatalogGame:
     status_channel: str | None = None
     relative_mouse: bool | None = None
     cover: bytes | None = None
+    # sha256 of the catalog's image as sent (the TIFF conversion is not
+    # byte-for-byte repeatable, so it can't tell whether the art changed).
+    cover_digest: str = ""
 
 
 def read_cover(value):
@@ -101,13 +104,14 @@ def parse_catalog(payload):
             raise ValueError(_("The Home Lab catalog contains invalid launch settings."))
 
         cover = read_cover(entry.get("cover")) if cover_budget else None
+        cover_digest = hashlib.sha256(entry["cover"].encode()).hexdigest() if cover else ""
         if cover and len(cover) <= cover_budget:
             cover_budget -= len(cover)
         else:
             cover = None
         seen.add(identifier)
         items.append(CatalogGame(identifier, name.strip(), app.strip(), selection, status,
-                                 mouse, cover))
+                                 mouse, cover, cover_digest if cover else ""))
     return items
 
 
@@ -182,7 +186,7 @@ def merge_catalog(destination, items):
             game.save()
         # The catalog owns the art of its games: a new or changed catalog cover
         # replaces the current one, unless the user picked a cover by hand.
-        digest = hashlib.sha256(item.cover).hexdigest() if item.cover else ""
+        digest = item.cover_digest if item.cover else ""
         if (digest and game.remote_cover_digest not in ("manual", digest)
                 or digest and game.get_cover_path() is None and game.remote_cover_digest != "manual"):
             try:
