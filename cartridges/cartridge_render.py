@@ -197,18 +197,6 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     # perspectiva solo se pone esa textura. Recortes y sombras bajo una
     # transformación 3D dejaban costuras horizontales en la GPU.
     front = FRONTS.get(widget, texture, title, width, oversample) if widget is not None else None
-    dimmed = pose.dim > 0.001
-    if dimmed:
-        # Oscurecer = la silueta del frente en un color oscuro y la textura
-        # encima con opacidad: mismo color que la matriz de antes, sin pasar
-        # por una imagen intermedia (que en repintados parciales se corría).
-        builder = Gsk.PathBuilder.new()
-        builder.move_to(*projected_front[0])
-        for vertex in projected_front[1:]:
-            builder.line_to(*vertex)
-        builder.close()
-        snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(.024, .03, .05))
-        snapshot.push_opacity(1 - pose.dim)
     snapshot.save()
     # El frente es un rectángulo plano: en vez de la transformación 3D se usa
     # la homografía equivalente, que lleva el plano z=0 del cartucho al z=0 de
@@ -225,8 +213,16 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
         snapshot.translate(point(-width / 2, -height / 2))
         draw_front(snapshot, width, height, texture, title)
     snapshot.restore()
-    if dimmed:
-        snapshot.pop()
+    if pose.dim > 0.001:
+        # Oscurecer = la silueta del frente (ya proyectada) en un color oscuro
+        # semitransparente encima: el mismo color que una matriz de color,
+        # sin imágenes intermedias (que en repintados parciales se corrían).
+        builder = Gsk.PathBuilder.new()
+        builder.move_to(*projected_front[0])
+        for vertex in projected_front[1:]:
+            builder.line_to(*vertex)
+        builder.close()
+        snapshot.append_fill(builder.to_path(), Gsk.FillRule.WINDING, rgba(.024, .03, .05, min(1.0, pose.dim)))
     return bounds
 
 
