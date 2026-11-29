@@ -242,10 +242,14 @@ HALF = tuple(c / _norm for c in _half)  # entre la luz y la vista, para el espec
 
 
 def rotation_of(pose: Pose) -> list[list[float]]:
-    """3x3 rotation of the cartridge (as GSK applies it), for normals."""
-    m = (Gsk.Transform.new().rotate_3d(pose.rot_y, Graphene.Vec3.y_axis())
-         .rotate_3d(pose.rot_x, Graphene.Vec3.x_axis()).to_matrix())
-    return [[m.get_value(r, c) for c in range(3)] for r in range(3)]
+    """3x3 rotation of the cartridge (rot_x, then rot_y, as GSK applies
+    them; row vectors), for normals. Computed here: going through
+    Gsk.Transform cost more than the rest of the lighting."""
+    a, b = math.radians(pose.rot_y), math.radians(pose.rot_x)
+    ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+    return [[ca, 0.0, -sa],
+            [sb * sa, cb, sb * ca],
+            [cb * sa, -sb, cb * ca]]
 
 
 def rotate(r: list[list[float]], x: float, y: float, z: float) -> tuple[float, float, float]:
@@ -263,14 +267,22 @@ def polygon(points: list) -> Gsk.Path:
     return builder.to_path()
 
 
+_NORMALS: dict[int, list] = {}
+
+
 def segment_normals(front: list) -> list[tuple[float, float]]:
-    """Outward 2D normal of each outline segment (the outline goes clockwise)."""
+    """Outward 2D normal of each outline segment (the outline goes clockwise).
+    Same for every size (the proportions are fixed), so cached by length."""
+    cached = _NORMALS.get(len(front))
+    if cached is not None:
+        return cached
     normals = []
     for i, (x0, y0) in enumerate(front):
         x1, y1 = front[(i + 1) % len(front)]
         dx, dy = x1 - x0, y1 - y0
         length = math.hypot(dx, dy) or 1.0
         normals.append((dy / length, -dx / length))
+    _NORMALS[len(front)] = normals
     return normals
 
 
@@ -304,8 +316,8 @@ def draw_front_light(snapshot: Gtk.Snapshot, front: list, projected_front: list,
                      width: float, height: float, thickness: float, rotation: list, light: float) -> None:
     """Sheen that slides across the front as the cartridge turns, and a thin
     bevel around it: lit on the edges facing the light, dark on the others."""
-    if light < 0.05:
-        return
+    if light < 0.05 or width < 70:
+        return                             # en los chicos (el estante) no se nota
     fx, fy, fz = rotate(rotation, 0, 0, 1)
     # Banda de brillo en diagonal; se corre con la orientación del frente.
     a = project(matrix, -width / 2, -height / 2, thickness / 2)
