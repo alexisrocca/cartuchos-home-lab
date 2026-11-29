@@ -12,10 +12,7 @@ from time import monotonic
 from urllib.parse import urlunsplit
 from urllib.request import urlopen
 
-from gi.repository import GLib
-
 from cartridges import shared
-from cartridges.remote_power import TuyaPower
 
 STAGE_MESSAGES = {
     "Preparing session": "prepare",
@@ -35,10 +32,6 @@ class StreamSettings:
     wake_command: str
     ssh_host: str
     readiness_check: str
-    tuya_enabled: bool
-    tuya_endpoint: str
-    tuya_device: str
-    tuya_switch: str
     resolution: str
     fps: int
     bitrate: int
@@ -47,8 +40,9 @@ class StreamSettings:
     title: str
     app_id: str
     selection: str
-    status_channel: str
     relative_mouse: bool
+    display_mode: str = "borderless"
+    audio: str = "default"
     catalog_id: str = ""
     catalog_game_id: str = ""
     port: int = 47989
@@ -56,25 +50,27 @@ class StreamSettings:
     @classmethod
     def from_game(cls, game):
         string = shared.schema.get_string
-        integer = shared.schema.get_int
         video = game_video(game)
         return cls(
-            string("remote-host").strip(), string("remote-client").strip(),
-            string("remote-wake-command").strip(), string("remote-ssh-host").strip(),
-            string("remote-readiness-check").strip(), shared.schema.get_boolean("remote-tuya-enabled"),
-            string("remote-tuya-endpoint").strip(), string("remote-tuya-device").strip(),
-            string("remote-tuya-switch").strip(), video["resolution"],
-            video["fps"], video["bitrate"], video["codec"],
-            game.remote_app, game.name,
-            "io.github.alexisrocca.CartuchosHomeLab.Game",
-            game.remote_selection, game.remote_status, game.remote_relative_mouse,
-            getattr(game, "remote_catalog_id", ""), getattr(game, "remote_catalog_game_id", ""),
-            integer("remote-port"),
+            host=string("remote-host").strip(), client=string("remote-client").strip(),
+            wake_command=string("remote-wake-command").strip(),
+            ssh_host=string("remote-ssh-host").strip(),
+            readiness_check=string("remote-readiness-check").strip(),
+            resolution=video["resolution"], fps=video["fps"], bitrate=video["bitrate"],
+            codec=video["codec"], display_mode=video["display_mode"], audio=video["audio"],
+            app=game.remote_app, title=game.name,
+            app_id="io.github.alexisrocca.CartuchosHomeLab.Game",
+            selection=game.remote_selection, relative_mouse=game.remote_relative_mouse,
+            catalog_id=getattr(game, "remote_catalog_id", ""),
+            catalog_game_id=getattr(game, "remote_catalog_game_id", ""),
+            port=shared.schema.get_int("remote-port"),
         )
 
 
 RESOLUTIONS = ("720", "1080", "1440", "4K")
 CODECS = ("auto", "H.264", "HEVC", "AV1")
+DISPLAY_MODES = ("borderless", "fullscreen", "windowed")
+AUDIO_CONFIGS = ("default", "stereo", "5.1-surround", "7.1-surround")
 FPS_RANGE = (30, 240)
 BITRATE_RANGE = (1000, 150000)
 
@@ -87,7 +83,11 @@ def game_video(game):
     codec = getattr(game, "remote_codec", "")
     fps = getattr(game, "remote_fps", 0)
     bitrate = getattr(game, "remote_bitrate", 0)
+    display_mode = getattr(game, "remote_display_mode", "")
+    audio = getattr(game, "remote_audio", "")
     return {
+        "display_mode": display_mode if display_mode in DISPLAY_MODES else DISPLAY_MODES[0],
+        "audio": audio if audio in AUDIO_CONFIGS else AUDIO_CONFIGS[0],
         "resolution": resolution if resolution in RESOLUTIONS else schema.get_string("remote-resolution"),
         "codec": codec if codec in CODECS else schema.get_string("remote-codec"),
         "fps": fps if type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1]
@@ -145,15 +145,10 @@ class RemoteStream:
     def wait_for_host(self, emit):
         if self.ready() or self.cancelled.is_set():
             return
+        # Despertar es cosa de un solo comando (home-lab-wake: Wake-on-LAN en
+        # casa, el enchufe Tuya desde afuera); Cartuchos solo espera a Wolf.
         config = self.settings
-        if config.tuya_enabled:
-            try:
-                TuyaPower(config.tuya_endpoint, config.tuya_device, config.tuya_switch).wake(
-                    emit, self.cancelled
-                )
-            except (GLib.Error, KeyError, ValueError) as error:
-                raise RuntimeError(_("Could not read Tuya power status.")) from error
-        elif config.wake_command:
+        if config.wake_command:
             try:
                 command = shlex.split(config.wake_command)
             except ValueError as error:
@@ -166,7 +161,7 @@ class RemoteStream:
         else:
             raise RuntimeError(_("The Home Lab is offline. Check the server or configure wake-up."))
         emit("boot")
-        deadline = monotonic() + 150
+        deadline = monotonic() + 180
         while not self.cancelled.wait(1):
             if self.ready():
                 return
@@ -211,9 +206,11 @@ class RemoteStream:
             args = [
                 os.path.expanduser(config.client), f"--{config.resolution}",
                 "--fps", str(config.fps), "--bitrate", str(config.bitrate),
-                "--video-codec", config.codec, "--no-hdr", "--display-mode", "borderless",
+                "--video-codec", config.codec, "--no-hdr", "--display-mode", config.display_mode,
                 "--quit-after", "--no-absolute-mouse" if config.relative_mouse else "--absolute-mouse",
             ]
+            if config.audio != "default":
+                args.extend(["--audio-config", config.audio])
             args.extend(["stream", stream_authority(config.host, config.port), config.app])
             command, env = host_command(args, environment)
             emit("prepare")

@@ -166,10 +166,10 @@ class CartridgesPreferences(Adw.PreferencesDialog):
                      shared.schema.set_int("remote-port", round(widget.get_value())))
         connection.add(port)
         page.add(connection)
-        power = Adw.PreferencesGroup(title=_("Tuya power-on"))
-        switch = Adw.SwitchRow(title=_("Turn on the server through Tuya"))
-        shared.schema.bind("remote-tuya-enabled", switch, "active", Gio.SettingsBindFlags.DEFAULT)
-        power.add(switch)
+        power = Adw.PreferencesGroup(
+            title=_("Tuya plug"),
+            description=_("The wake command (home-lab-wake) uses this plug to power on the "
+                          "server when Wake-on-LAN cannot reach it."))
         for key, title in (
             ("remote-tuya-endpoint", _("Tuya HTTPS API endpoint")),
             ("remote-tuya-device", _("Tuya device ID")),

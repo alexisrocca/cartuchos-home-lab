@@ -32,7 +32,9 @@ from cartridges import shared
 from cartridges.errors.friendly_error import FriendlyError
 from cartridges.game import Game
 from cartridges.game_cover import GameCover
-from cartridges.remote_stream import BITRATE_RANGE, CODECS, FPS_RANGE, RESOLUTIONS, game_video
+from cartridges.remote_stream import (
+    AUDIO_CONFIGS, BITRATE_RANGE, CODECS, DISPLAY_MODES, FPS_RANGE, RESOLUTIONS, game_video,
+)
 from cartridges.store.managers.cover_manager import CoverManager
 from cartridges.store.managers.sgdb_manager import SgdbManager
 from cartridges.utils.create_dialog import create_dialog
@@ -119,8 +121,18 @@ class DetailsDialog(Adw.Dialog):
         self.remote_bitrate = Adw.SpinRow.new_with_range(*BITRATE_RANGE, 1000)
         self.remote_bitrate.set_title(_("Bitrate (kbps)"))
         self.remote_bitrate.set_value(video["bitrate"])
+        self.remote_display_mode = Adw.ComboRow(
+            title=_("Window"),
+            model=Gtk.StringList.new([_("Borderless"), _("Fullscreen"), _("Windowed")]))
+        self.remote_display_mode.set_selected(DISPLAY_MODES.index(video["display_mode"]))
+        self.remote_audio = Adw.ComboRow(
+            title=_("Audio"),
+            model=Gtk.StringList.new([_("Client default"), _("Stereo"), _("5.1 surround"),
+                                      _("7.1 surround")]))
+        self.remote_audio.set_selected(AUDIO_CONFIGS.index(video["audio"]))
         streaming = Adw.PreferencesGroup(title=_("Streaming"))
-        for row in (self.remote_resolution, self.remote_codec, self.remote_fps, self.remote_bitrate):
+        for row in (self.remote_resolution, self.remote_codec, self.remote_fps, self.remote_bitrate,
+                    self.remote_display_mode, self.remote_audio):
             streaming.add(row)
         group.get_ancestor(Adw.PreferencesPage).add(streaming)
 
@@ -282,6 +294,8 @@ class DetailsDialog(Adw.Dialog):
         self.game.remote_codec = CODECS[self.remote_codec.get_selected()]
         self.game.remote_fps = round(self.remote_fps.get_value())
         self.game.remote_bitrate = round(self.remote_bitrate.get_value())
+        self.game.remote_display_mode = DISPLAY_MODES[self.remote_display_mode.get_selected()]
+        self.game.remote_audio = AUDIO_CONFIGS[self.remote_audio.get_selected()]
 
         if self.game.game_id in shared.win.game_covers.keys():
             shared.win.game_covers[self.game.game_id].animation = None

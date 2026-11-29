@@ -72,17 +72,3 @@ class TuyaPower:
         if not result.get("success"):
             raise RuntimeError(_("Tuya rejected the request (code {}).").format(result.get("code", "?")))
         return result["result"]
-
-    def wake(self, emit, cancelled):
-        emit("power-check")
-        self.token = self.request("GET", "/v1.0/token?grant_type=1")["access_token"]
-        for entry in self.request("GET", self.device + "/status"):
-            if entry.get("code") != self.switch or not isinstance(entry.get("value"), bool):
-                continue
-            if not entry["value"] and not cancelled.is_set():
-                emit("power-on")
-                payload = {"commands": [{"code": self.switch, "value": True}]}
-                if self.request("POST", self.device + "/commands", payload) is not True:
-                    raise RuntimeError(_("Tuya did not confirm the power-on command."))
-            return
-        raise RuntimeError(_("Tuya did not report the configured switch."))

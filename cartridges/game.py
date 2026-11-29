@@ -57,6 +57,8 @@ class Game(Gtk.Box):
     remote_codec: str = ""
     remote_fps: int = 0
     remote_bitrate: int = 0
+    remote_display_mode: str = ""
+    remote_audio: str = ""
 
     loading: int = 0
     filtered: bool = False
