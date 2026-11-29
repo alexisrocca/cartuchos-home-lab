@@ -245,12 +245,24 @@ def draw_front(snapshot: Gtk.Snapshot, width: float, height: float,
     snapshot.append_inset_shadow(label, rgba(0, 0, 0, .5), 0, 2, 0, 3)
     snapshot.pop()
     # Contactos.
-    pins_y, pins_h = height * 0.955, height * 0.024
-    px = width * 0.24
-    pin = max(1.5, width * 0.016)
-    while px < width * 0.76:
-        snapshot.append_color(rgba(.77, .64, .37, .6), rect(px, pins_y, pin, pins_h))
-        px += pin * 2
+    # Una ranura hundida con pocos pines dorados y anchos: rayas finas y
+    # pálidas se volvían un peine gris borroso al achicarse el cartucho.
+    slot_w, slot_h = width * 0.56, height * 0.042
+    slot_x, slot_y = (width - slot_w) / 2, height * 0.928
+    slot = rounded(slot_x, slot_y, slot_w, slot_h, slot_h * 0.3)
+    snapshot.push_rounded_clip(slot)
+    snapshot.append_color(rgba(.03, .035, .045, .85), rect(slot_x, slot_y, slot_w, slot_h))
+    pins = 12
+    pitch = slot_w / pins
+    pin_w, margin = pitch * 0.56, slot_h * 0.18
+    for i in range(pins):
+        px = slot_x + i * pitch + (pitch - pin_w) / 2
+        snapshot.append_linear_gradient(
+            rect(px, slot_y + margin, pin_w, slot_h - margin), point(0, slot_y + margin), point(0, slot_y + slot_h),
+            stops((0, rgba(.95, .82, .5, 1)), (0.45, rgba(.80, .63, .32, 1)), (1, rgba(.55, .41, .18, 1))))
+    snapshot.append_inset_shadow(slot, rgba(0, 0, 0, .7), 0, slot_h * 0.12, slot_h * 0.25, 0)
+    snapshot.pop()
+    snapshot.append_outset_shadow(slot, rgba(1, 1, 1, .08), 0, slot_h * 0.06, 0, 0)
     # Brillo del plástico y borde.
     snapshot.append_linear_gradient(
         rect(0, 0, width, height), point(0, 0), point(width, height * .55),
