@@ -75,9 +75,27 @@ FPS_RANGE = (30, 240)
 BITRATE_RANGE = (1000, 150000)
 
 
+def screen_fps() -> int:
+    """Refresh rate of the screen Cartuchos is on (where the stream opens).
+    A stream at another rate drops or repeats frames (Hestia calls them pacing
+    drops): 60 fps on a 100 Hz screen, or 100 on a 60 Hz one."""
+    from gi.repository import Gdk  # pylint: disable=import-outside-toplevel
+    display = Gdk.Display.get_default()
+    monitor = None
+    win = getattr(shared, "win", None)
+    surface = win.get_surface() if win is not None else None
+    if display is not None and surface is not None:
+        monitor = display.get_monitor_at_surface(surface)
+    if monitor is None and display is not None and display.get_monitors().get_n_items():
+        monitor = display.get_monitors().get_item(0)
+    rate = round(monitor.get_refresh_rate() / 1000) if monitor is not None else 0
+    return min(FPS_RANGE[1], max(FPS_RANGE[0], rate)) if rate else 60
+
+
 def game_video(game):
     """Resolución, códec, FPS y bitrate del juego; lo que no tenga propio sale
-    del valor por omisión del esquema."""
+    del valor por omisión del esquema. FPS en 0 (o sin poner) es "igual a la
+    pantalla": se resuelve en el momento, con la pantalla donde está Cartuchos."""
     schema = shared.schema
     resolution = getattr(game, "remote_resolution", "")
     codec = getattr(game, "remote_codec", "")
@@ -90,8 +108,8 @@ def game_video(game):
         "audio": audio if audio in AUDIO_CONFIGS else AUDIO_CONFIGS[0],
         "resolution": resolution if resolution in RESOLUTIONS else schema.get_string("remote-resolution"),
         "codec": codec if codec in CODECS else schema.get_string("remote-codec"),
-        "fps": fps if type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1]
-        else schema.get_int("remote-fps"),
+        "fps": fps if type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1] else screen_fps(),
+        "fps_auto": not (type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1]),
         "bitrate": bitrate if type(bitrate) is int and BITRATE_RANGE[0] <= bitrate <= BITRATE_RANGE[1]
         else schema.get_int("remote-bitrate"),
     }

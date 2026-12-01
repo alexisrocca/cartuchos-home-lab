@@ -25,7 +25,7 @@ from sys import platform
 from time import time
 from typing import Any, Optional
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 from PIL import Image, UnidentifiedImageError
 
 from cartridges import shared
@@ -117,9 +117,14 @@ class DetailsDialog(Adw.Dialog):
         self.remote_codec = Adw.ComboRow(
             title=_("Video codec"), model=Gtk.StringList.new(list(CODECS)))
         self.remote_codec.set_selected(CODECS.index(video["codec"]))
+        self.remote_fps_auto = Adw.SwitchRow(title=_("Match the display"),
+                                             subtitle=_("Frames per second = refresh rate of this screen"))
+        self.remote_fps_auto.set_active(video["fps_auto"])
         self.remote_fps = Adw.SpinRow.new_with_range(*FPS_RANGE, 1)
         self.remote_fps.set_title(_("Frames per second"))
         self.remote_fps.set_value(video["fps"])
+        self.remote_fps_auto.bind_property("active", self.remote_fps, "sensitive",
+                                           GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN)
         self.remote_bitrate = Adw.SpinRow.new_with_range(*BITRATE_RANGE, 1000)
         self.remote_bitrate.set_title(_("Bitrate (kbps)"))
         self.remote_bitrate.set_value(video["bitrate"])
@@ -133,7 +138,7 @@ class DetailsDialog(Adw.Dialog):
                                       _("7.1 surround")]))
         self.remote_audio.set_selected(AUDIO_CONFIGS.index(video["audio"]))
         streaming = Adw.PreferencesGroup(title=_("Streaming"))
-        for row in (self.remote_resolution, self.remote_codec, self.remote_fps, self.remote_bitrate,
+        for row in (self.remote_resolution, self.remote_codec, self.remote_fps_auto, self.remote_fps, self.remote_bitrate,
                     self.remote_display_mode, self.remote_audio):
             streaming.add(row)
         group.get_ancestor(Adw.PreferencesPage).add(streaming)
@@ -295,7 +300,7 @@ class DetailsDialog(Adw.Dialog):
         self.game.remote_relative_mouse = self.remote_relative_mouse.get_active()
         self.game.remote_resolution = RESOLUTIONS[self.remote_resolution.get_selected()]
         self.game.remote_codec = CODECS[self.remote_codec.get_selected()]
-        self.game.remote_fps = round(self.remote_fps.get_value())
+        self.game.remote_fps = 0 if self.remote_fps_auto.get_active() else round(self.remote_fps.get_value())
         self.game.remote_bitrate = round(self.remote_bitrate.get_value())
         self.game.remote_display_mode = DISPLAY_MODES[self.remote_display_mode.get_selected()]
         self.game.remote_audio = AUDIO_CONFIGS[self.remote_audio.get_selected()]

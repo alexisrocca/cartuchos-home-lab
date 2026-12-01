@@ -1169,3 +1169,9 @@ msgstr "La transmisión no mandó ningún cuadro de video."
 
 msgid "Choose a Cover Online"
 msgstr "Elegir carátula en internet"
+
+msgid "Match the display"
+msgstr "Igual a la pantalla"
+
+msgid "Frames per second = refresh rate of this screen"
+msgstr "FPS = frecuencia de la pantalla donde está Cartuchos"
