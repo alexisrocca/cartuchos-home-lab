@@ -45,6 +45,7 @@ class StreamSettings:
     audio: str = "default"
     vsync: bool = True
     frame_pacing: bool = True
+    fps_from_display: bool = False
     catalog_id: str = ""
     catalog_game_id: str = ""
     port: int = 47989
@@ -61,6 +62,7 @@ class StreamSettings:
             resolution=video["resolution"], fps=video["fps"], bitrate=video["bitrate"],
             codec=video["codec"], display_mode=video["display_mode"], audio=video["audio"],
             vsync=video["vsync"], frame_pacing=video["frame_pacing"],
+            fps_from_display=video["fps_auto"],
             app=game.remote_app, title=game.name,
             app_id="io.github.alexisrocca.CartuchosHomeLab.Game",
             selection=game.remote_selection, relative_mouse=game.remote_relative_mouse,
@@ -79,9 +81,9 @@ BITRATE_RANGE = (1000, 150000)
 
 
 def screen_fps() -> int:
-    """Refresh rate of the screen Cartuchos is on (where the stream opens).
-    A stream at another rate drops or repeats frames (Hestia calls them pacing
-    drops): 60 fps on a 100 Hz screen, or 100 on a 60 Hz one."""
+    """Refresh rate of the screen Cartuchos is on. Only a fallback: with
+    "match the display" Hestia sets the real FPS from the screen its window
+    opens on (HESTIA_FPS_FROM_DISPLAY), which is not always Cartuchos' one."""
     from gi.repository import Gdk  # pylint: disable=import-outside-toplevel
     display = Gdk.Display.get_default()
     monitor = None
@@ -221,6 +223,10 @@ class RemoteStream:
             }
             if config.ssh_host:
                 environment["HESTIA_SSH_HOST"] = config.ssh_host
+            # "Igual a la pantalla": lo decide Hestia, que sabe en qué pantalla
+            # abre la ventana (no siempre la de Cartuchos); --fps queda de respaldo.
+            if config.fps_from_display:
+                environment["HESTIA_FPS_FROM_DISPLAY"] = "1"
             # Juegos de Steam: el chequeo espera a que el juego arranque dentro
             # de la sesión de Wolf antes de mostrar el video.
             kind, _sep, steam_id = config.selection.partition(":")

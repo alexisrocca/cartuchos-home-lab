@@ -88,7 +88,8 @@ def meta_text(game) -> str:
     parts = []
     if game.remote_app:
         video = game_video(game)
-        parts.append(f"{video['resolution']}p · {video['fps']} FPS")
+        fps = _("display FPS") if video["fps_auto"] else f"{video['fps']} FPS"
+        parts.append(f"{video['resolution']}p · {fps}")
     parts += [origin_text(game), last_played_text(game.last_played)]
     return "   ·   ".join(parts)
 

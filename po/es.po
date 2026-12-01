@@ -1174,7 +1174,7 @@ msgid "Match the display"
 msgstr "Igual a la pantalla"
 
 msgid "Frames per second = refresh rate of this screen"
-msgstr "FPS = frecuencia de la pantalla donde está Cartuchos"
+msgstr "FPS = frecuencia de la pantalla donde se abre el juego"
 
 msgid "V-Sync"
 msgstr "V-Sync"
@@ -1187,3 +1187,6 @@ msgstr "Ritmo de cuadros"
 
 msgid "Evenly spaced frames; needs V-Sync"
 msgstr "Cuadros parejos, sin tirones; necesita V-Sync"
+
+msgid "display FPS"
+msgstr "FPS de la pantalla"
