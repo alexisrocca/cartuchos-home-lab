@@ -197,7 +197,8 @@ def draw_cartridge(snapshot: Gtk.Snapshot, pose: Pose, texture: Optional[Gdk.Tex
     # ilumina según hacia dónde mira en 3D, con una luz arriba a la izquierda:
     # difusa más un brillo especular. Todo en 2D sobre lo ya proyectado.
     rotation = rotation_of(pose)
-    draw_side_faces(snapshot, front, projected_front, projected_back, rotation, light)
+    draw_side_faces(snapshot, front, projected_front, projected_back, rotation, light,
+                    width * pose.scale / 3.5)
 
     # Frente: se dibuja plano en una textura (una vez por juego) y en
     # perspectiva solo se pone esa textura. Recortes y sombras bajo una
@@ -291,7 +292,7 @@ def side_shade(rotation: list, nx: float, ny: float) -> float:
 
 
 def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, projected_back: list,
-                    rotation: list, light: float) -> None:
+                    rotation: list, light: float, grain_tile: float) -> None:
     """The visible sides of the edge, each one a single shape (with its
     corners) shaded by where it faces in 3D: diffuse plus specular. A side
     counts as visible when, on screen, its back edge sticks out past the
@@ -308,7 +309,17 @@ def draw_side_faces(snapshot: Gtk.Snapshot, front: list, projected_front: list, 
         idx = [i % count for i in range(start, end + 1)]
         points = [projected_front[i] for i in idx] + [projected_back[i] for i in reversed(idx)]
         v = side_shade(rotation, nx, ny) * light
-        snapshot.append_fill(polygon(points), Gsk.FillRule.WINDING, rgba(v * .94, v * .97, v * 1.08))
+        # El mismo grano mate que el frente, anclado al cartucho para que se
+        # mueva con él (no que "nade" por encima al pasar de juego).
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        area = rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+        ax, ay = projected_front[0]
+        snapshot.push_fill(polygon(points), Gsk.FillRule.WINDING)
+        snapshot.append_color(rgba(v * .94, v * .97, v * 1.08), area)
+        snapshot.push_repeat(area, rect(ax, ay, grain_tile, grain_tile))
+        snapshot.append_texture(grain_texture(), rect(ax, ay, grain_tile, grain_tile))
+        snapshot.pop()
+        snapshot.pop()
 
 
 def append_front_light(snapshot: Gtk.Snapshot, width: float, height: float, rotation: list) -> None:

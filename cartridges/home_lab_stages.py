@@ -1,5 +1,5 @@
 STAGES = {
-    "power-on": ("Despertando el Home Lab", "Wake-on-LAN si estás en casa; si no, el enchufe Tuya."),
+    "power-on": ("Encendiendo el Home Lab", "Con el enchufe: tarda uno o dos minutos."),
     "boot": ("Esperando el arranque", "El Home Lab tarda cerca de un minuto en arrancar y abrir Wolf."),
     "prepare": ("Preparando la sesión", "Wolf está abriendo el juego en una pantalla virtual."),
     "connect": ("Conectando la transmisión", "Estableciendo la conexión de video y audio."),

@@ -16,10 +16,9 @@ Ordinary local games continue to use the executable field. Shared Hermes
 profiles can specify a game selection in `provider:identifier` form, the SSH
 destination, and an optional readiness executable. The wake command accepts
 an executable plus arguments, with shell-style quoting and no shell expansion.
-To wake the server through Tuya, enter the API endpoint, device ID, switch
-code and credentials in **Preferences → Home Lab → Tuya power-on**. Credentials
-are stored in the desktop keyring. A wake command can be used for other power
-providers. The Gamescope setup can supply a readiness executable for advanced
+Powering the server on is the wake command's job (in the Home Lab setup,
+`home-lab-wake`, which uses a Tuya plug with credentials in the system
+keyring); Cartuchos only runs it and waits for Wolf. The Gamescope setup can supply a readiness executable for advanced
 profiles. Regular Hestia applications on a running server require only Hestia
 and the server address.
 

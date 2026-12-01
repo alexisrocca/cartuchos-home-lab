@@ -145,8 +145,8 @@ class RemoteStream:
     def wait_for_host(self, emit):
         if self.ready() or self.cancelled.is_set():
             return
-        # Despertar es cosa de un solo comando (home-lab-wake: Wake-on-LAN en
-        # casa, el enchufe Tuya desde afuera); Cartuchos solo espera a Wolf.
+        # Encender es cosa de un solo comando (home-lab-wake, con el enchufe
+        # Tuya); Cartuchos solo espera a Wolf.
         config = self.settings
         if config.wake_command:
             try:

@@ -29,7 +29,6 @@ from typing import Any, Callable, Optional
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from cartridges import shared
-from cartridges.remote_power import save_credentials
 from cartridges.errors.friendly_error import FriendlyError
 from cartridges.game import Game
 from cartridges.importer.bottles_source import BottlesSource
@@ -126,25 +125,6 @@ class CartridgesPreferences(Adw.PreferencesDialog):
 
     is_open = False
 
-    def save_tuya(self, _row, client, secret):
-        schema = shared.schema
-        fields = (
-            schema.get_string("remote-tuya-endpoint").strip(),
-            schema.get_string("remote-tuya-device").strip(),
-            client.get_text().strip(), secret.get_text().strip(),
-        )
-        if not all(fields):
-            self.add_toast(Adw.Toast.new(_("Enter the endpoint, device ID and both credentials.")))
-            return
-        try:
-            save_credentials(*fields)
-        except (GLib.Error, RuntimeError) as error:
-            self.add_toast(Adw.Toast.new(str(error)))
-        else:
-            client.set_text("")
-            secret.set_text("")
-            self.add_toast(Adw.Toast.new(_("Tuya credentials saved.")))
-
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         page = Adw.PreferencesPage(title=_("Home Lab"), icon_name="network-server-symbolic")
@@ -166,26 +146,8 @@ class CartridgesPreferences(Adw.PreferencesDialog):
                      shared.schema.set_int("remote-port", round(widget.get_value())))
         connection.add(port)
         page.add(connection)
-        power = Adw.PreferencesGroup(
-            title=_("Tuya plug"),
-            description=_("The wake command (home-lab-wake) uses this plug to power on the "
-                          "server when Wake-on-LAN cannot reach it."))
-        for key, title in (
-            ("remote-tuya-endpoint", _("Tuya HTTPS API endpoint")),
-            ("remote-tuya-device", _("Tuya device ID")),
-            ("remote-tuya-switch", _("Tuya switch code")),
-        ):
-            row = Adw.EntryRow(title=title)
-            shared.schema.bind(key, row, "text", Gio.SettingsBindFlags.DEFAULT)
-            power.add(row)
-        client = Adw.EntryRow(title=_("Tuya access ID"))
-        secret = Adw.PasswordEntryRow(title=_("Tuya access secret"))
-        power.add(client)
-        power.add(secret)
-        save = Adw.ButtonRow(title=_("Save credentials in the desktop keyring"))
-        save.connect("activated", self.save_tuya, client, secret)
-        power.add(save)
-        page.add(power)
+        # El encendido (enchufe Tuya) es de home-lab-wake, el comando de arriba:
+        # sus credenciales están en el llavero del sistema, no en Cartuchos.
         # Resolución, códec, FPS y bitrate se configuran en cada juego.
         fullscreen = Adw.SwitchRow(title=_("Open Cartridges in fullscreen"))
         shared.schema.bind("remote-fullscreen", fullscreen, "active", Gio.SettingsBindFlags.DEFAULT)

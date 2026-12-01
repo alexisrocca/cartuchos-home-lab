@@ -2,9 +2,6 @@
 <schemalist gettext-domain="cartridges">
 
   <schema id="@APP_ID@" path="@PREFIX@/">
-    <key name="remote-tuya-endpoint" type="s"><default>''</default></key>
-    <key name="remote-tuya-device" type="s"><default>''</default></key>
-    <key name="remote-tuya-switch" type="s"><default>'switch_1'</default></key>
     <key name="remote-host" type="s"><default>''</default></key>
     <key name="remote-port" type="i"><default>47989</default></key>
     <key name="remote-client" type="s"><default>'hestia-gnome'</default></key>
