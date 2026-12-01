@@ -43,6 +43,8 @@ class StreamSettings:
     relative_mouse: bool
     display_mode: str = "borderless"
     audio: str = "default"
+    vsync: bool = True
+    frame_pacing: bool = True
     catalog_id: str = ""
     catalog_game_id: str = ""
     port: int = 47989
@@ -58,6 +60,7 @@ class StreamSettings:
             readiness_check=string("remote-readiness-check").strip(),
             resolution=video["resolution"], fps=video["fps"], bitrate=video["bitrate"],
             codec=video["codec"], display_mode=video["display_mode"], audio=video["audio"],
+            vsync=video["vsync"], frame_pacing=video["frame_pacing"],
             app=game.remote_app, title=game.name,
             app_id="io.github.alexisrocca.CartuchosHomeLab.Game",
             selection=game.remote_selection, relative_mouse=game.remote_relative_mouse,
@@ -110,6 +113,9 @@ def game_video(game):
         "codec": codec if codec in CODECS else schema.get_string("remote-codec"),
         "fps": fps if type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1] else screen_fps(),
         "fps_auto": not (type(fps) is int and FPS_RANGE[0] <= fps <= FPS_RANGE[1]),
+        "vsync": bool(getattr(game, "remote_vsync", True)),
+        # Frame pacing necesita V-Sync (Moonlight lo ignora sin ella).
+        "frame_pacing": bool(getattr(game, "remote_vsync", True)) and bool(getattr(game, "remote_frame_pacing", True)),
         "bitrate": bitrate if type(bitrate) is int and BITRATE_RANGE[0] <= bitrate <= BITRATE_RANGE[1]
         else schema.get_int("remote-bitrate"),
     }
@@ -227,6 +233,8 @@ class RemoteStream:
                 "--video-codec", config.codec, "--no-hdr", "--display-mode", config.display_mode,
                 "--quit-after", "--no-absolute-mouse" if config.relative_mouse else "--absolute-mouse",
             ]
+            args.append("--vsync" if config.vsync else "--no-vsync")
+            args.append("--frame-pacing" if config.frame_pacing else "--no-frame-pacing")
             if config.audio != "default":
                 args.extend(["--audio-config", config.audio])
             args.extend(["stream", stream_authority(config.host, config.port), config.app])

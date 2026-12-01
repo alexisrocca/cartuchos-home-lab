@@ -637,8 +637,12 @@ class GameSettings(Gtk.Box):
         self.audio = Adw.ComboRow(title=_("Audio"), model=Gtk.StringList.new(
             [_("Client default"), _("Stereo"), _("5.1 surround"), _("7.1 surround")]))
         self.mouse = Adw.SwitchRow(title=_("Relative mouse"))
-        for row in (self.resolution, self.codec, self.fps_auto, self.fps, self.bitrate, self.window_mode,
-                    self.audio, self.mouse):
+        self.vsync = Adw.SwitchRow(title=_("V-Sync"), subtitle=_("No tearing; adds a little latency"))
+        self.frame_pacing = Adw.SwitchRow(title=_("Frame pacing"),
+                                          subtitle=_("Evenly spaced frames; needs V-Sync"))
+        self.vsync.bind_property("active", self.frame_pacing, "sensitive", GObject.BindingFlags.SYNC_CREATE)
+        for row in (self.resolution, self.codec, self.fps_auto, self.fps, self.bitrate, self.vsync,
+                    self.frame_pacing, self.window_mode, self.audio, self.mouse):
             group.add(row)
         for row in (self.resolution, self.codec, self.window_mode, self.audio):
             row.connect("notify::selected", self._changed)
@@ -646,6 +650,8 @@ class GameSettings(Gtk.Box):
             row.connect("notify::value", self._changed)
         self.mouse.connect("notify::active", self._changed)
         self.fps_auto.connect("notify::active", self._changed)
+        self.vsync.connect("notify::active", self._changed)
+        self.frame_pacing.connect("notify::active", self._changed)
         self.app_row = Adw.ActionRow(title=_("Wolf app"))
         group.add(self.app_row)
         self.append(group)
@@ -668,6 +674,8 @@ class GameSettings(Gtk.Box):
         self.window_mode.set_selected(DISPLAY_MODES.index(video["display_mode"]))
         self.audio.set_selected(AUDIO_CONFIGS.index(video["audio"]))
         self.mouse.set_active(game.remote_relative_mouse)
+        self.vsync.set_active(game.remote_vsync)
+        self.frame_pacing.set_active(game.remote_frame_pacing)
         self.app_row.set_subtitle(game.remote_app or "—")
         self.loading = False
 
@@ -682,6 +690,8 @@ class GameSettings(Gtk.Box):
         game.remote_display_mode = DISPLAY_MODES[self.window_mode.get_selected()]
         game.remote_audio = AUDIO_CONFIGS[self.audio.get_selected()]
         game.remote_relative_mouse = self.mouse.get_active()
+        game.remote_vsync = self.vsync.get_active()
+        game.remote_frame_pacing = self.frame_pacing.get_active()
         game.save()
         shared.win.home.refresh_info()
 

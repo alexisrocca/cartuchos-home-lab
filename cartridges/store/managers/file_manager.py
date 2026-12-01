@@ -52,6 +52,8 @@ class FileManager(AsyncManager):
             "remote_bitrate",
             "remote_display_mode",
             "remote_audio",
+            "remote_vsync",
+            "remote_frame_pacing",
             "remote_cover_digest",
             "game_id",
             "source",

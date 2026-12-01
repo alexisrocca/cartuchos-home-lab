@@ -137,9 +137,16 @@ class DetailsDialog(Adw.Dialog):
             model=Gtk.StringList.new([_("Client default"), _("Stereo"), _("5.1 surround"),
                                       _("7.1 surround")]))
         self.remote_audio.set_selected(AUDIO_CONFIGS.index(video["audio"]))
+        self.remote_vsync = Adw.SwitchRow(title=_("V-Sync"), subtitle=_("No tearing; adds a little latency"))
+        self.remote_vsync.set_active(video["vsync"])
+        self.remote_frame_pacing = Adw.SwitchRow(title=_("Frame pacing"),
+                                                 subtitle=_("Evenly spaced frames; needs V-Sync"))
+        self.remote_frame_pacing.set_active(getattr(game, "remote_frame_pacing", True))
+        self.remote_vsync.bind_property("active", self.remote_frame_pacing, "sensitive",
+                                        GObject.BindingFlags.SYNC_CREATE)
         streaming = Adw.PreferencesGroup(title=_("Streaming"))
         for row in (self.remote_resolution, self.remote_codec, self.remote_fps_auto, self.remote_fps, self.remote_bitrate,
-                    self.remote_display_mode, self.remote_audio):
+                    self.remote_vsync, self.remote_frame_pacing, self.remote_display_mode, self.remote_audio):
             streaming.add(row)
         group.get_ancestor(Adw.PreferencesPage).add(streaming)
 
@@ -304,6 +311,8 @@ class DetailsDialog(Adw.Dialog):
         self.game.remote_bitrate = round(self.remote_bitrate.get_value())
         self.game.remote_display_mode = DISPLAY_MODES[self.remote_display_mode.get_selected()]
         self.game.remote_audio = AUDIO_CONFIGS[self.remote_audio.get_selected()]
+        self.game.remote_vsync = self.remote_vsync.get_active()
+        self.game.remote_frame_pacing = self.remote_frame_pacing.get_active()
 
         if self.game.game_id in shared.win.game_covers.keys():
             shared.win.game_covers[self.game.game_id].animation = None

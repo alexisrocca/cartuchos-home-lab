@@ -1175,3 +1175,15 @@ msgstr "Igual a la pantalla"
 
 msgid "Frames per second = refresh rate of this screen"
 msgstr "FPS = frecuencia de la pantalla donde está Cartuchos"
+
+msgid "V-Sync"
+msgstr "V-Sync"
+
+msgid "No tearing; adds a little latency"
+msgstr "Sin cortes en la imagen; suma un poco de latencia"
+
+msgid "Frame pacing"
+msgstr "Ritmo de cuadros"
+
+msgid "Evenly spaced frames; needs V-Sync"
+msgstr "Cuadros parejos, sin tirones; necesita V-Sync"
