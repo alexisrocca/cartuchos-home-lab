@@ -1,5 +1,5 @@
 {
-  "id": "io.github.alexisrocca.CartuchosHomeLab",
+  "id": "io.github.alexisrocca.Cartuchos",
   "runtime": "org.gnome.Platform",
   "runtime-version": "49",
   "sdk": "org.gnome.Sdk",
@@ -24,9 +24,7 @@
     "--filesystem=/var/lib/flatpak/exports:ro",
     "--filesystem=xdg-data/flatpak/app:ro",
     "--filesystem=xdg-data/flatpak/exports:ro",
-    "--filesystem=~/.var/app/page.kramo.Cartridges/data/cartridges:ro",
-    "--filesystem=~/.var/app/page.kramo.Cartridges/data/cartridges-home-lab:ro",
-    "--talk-name=org.freedesktop.secrets"
+    "--filesystem=~/.var/app/page.kramo.Cartridges/data/cartridges:ro"
   ],
   "cleanup": [
     "/include",
@@ -115,7 +113,7 @@
       "buildsystem": "meson",
       "run-tests": true,
       "config-opts": [
-        "-Dprofile=home-lab"
+        "-Dprofile=cartuchos"
       ],
       "sources": [
         {

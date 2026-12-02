@@ -127,33 +127,9 @@ class CartridgesPreferences(Adw.PreferencesDialog):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        page = Adw.PreferencesPage(title=_("Home Lab"), icon_name="network-server-symbolic")
-        connection = Adw.PreferencesGroup(title=_("Wolf server"))
-        for key, title in (
-            ("remote-host", _("Wolf server address")),
-            ("remote-client", _("Moonlight client on this computer")),
-            ("remote-wake-command", _("Optional wake command")),
-            ("remote-ssh-host", _("SSH destination for the game catalog")),
-            ("remote-readiness-check", _("Optional Steam game readiness executable")),
-        ):
-            row = Adw.EntryRow(title=title)
-            shared.schema.bind(key, row, "text", Gio.SettingsBindFlags.DEFAULT)
-            connection.add(row)
-        port = Adw.SpinRow.new_with_range(1, 65535, 1)
-        port.set_title(_("Wolf HTTP port"))
-        port.set_value(shared.schema.get_int("remote-port"))
-        port.connect("notify::value", lambda widget, _:
-                     shared.schema.set_int("remote-port", round(widget.get_value())))
-        connection.add(port)
-        page.add(connection)
-        # El encendido (enchufe Tuya) es de home-lab-wake, el comando de arriba:
-        # sus credenciales están en el llavero del sistema, no en Cartuchos.
-        # Resolución, códec, FPS y bitrate se configuran en cada juego.
         fullscreen = Adw.SwitchRow(title=_("Open Cartridges in fullscreen"))
-        shared.schema.bind("remote-fullscreen", fullscreen, "active", Gio.SettingsBindFlags.DEFAULT)
+        shared.schema.bind("fullscreen", fullscreen, "active", Gio.SettingsBindFlags.DEFAULT)
         self.behavior_group.add(fullscreen)
-        self.add(page)
-
 
         # Make it so only one dialog can be open at a time
         self.__class__.is_open = True

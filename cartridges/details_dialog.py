@@ -25,7 +25,7 @@ from sys import platform
 from time import time
 from typing import Any, Optional
 
-from gi.repository import Adw, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 from PIL import Image, UnidentifiedImageError
 
 from cartridges import shared
@@ -33,9 +33,6 @@ from cartridges.errors.friendly_error import FriendlyError
 from cartridges.game import Game
 from cartridges.cover_picker import CoverPicker
 from cartridges.game_cover import GameCover
-from cartridges.remote_stream import (
-    AUDIO_CONFIGS, BITRATE_RANGE, CODECS, DISPLAY_MODES, FPS_RANGE, RESOLUTIONS, game_video,
-)
 from cartridges.store.managers.cover_manager import CoverManager
 from cartridges.store.managers.sgdb_manager import SgdbManager
 from cartridges.utils.create_dialog import create_dialog
@@ -92,63 +89,6 @@ class DetailsDialog(Adw.Dialog):
         else:
             self.set_title(_("Add New Game"))
             self.apply_button.set_label(_("Add"))
-
-        # Juego en el Home Lab: la app de Wolf que lo abre y, si es de Steam, su
-        # ID para esperar a que arranque antes de mostrar el video.
-        self.remote_app = Adw.EntryRow(title=_("Wolf app (streams from the Home Lab)"))
-        self.remote_steam_id = Adw.EntryRow(title=_("Optional Steam game ID"))
-        self.remote_steam_id.set_input_purpose(Gtk.InputPurpose.DIGITS)
-        self.remote_relative_mouse = Adw.SwitchRow(title=_("Use relative mouse for this game"))
-        if game:
-            self.remote_app.set_text(game.remote_app)
-            kind, _sep, steam_id = game.remote_selection.partition(":")
-            self.remote_steam_id.set_text(steam_id if kind == "steam" else "")
-            self.remote_relative_mouse.set_active(game.remote_relative_mouse)
-        group = self.executable.get_ancestor(Adw.PreferencesGroup)
-        for row in (self.remote_app, self.remote_steam_id, self.remote_relative_mouse):
-            group.add(row)
-
-        # Transmisión de este juego: muestra lo que usaría (lo propio o el valor
-        # por omisión) y al aplicar queda guardado en el juego.
-        video = game_video(game)
-        self.remote_resolution = Adw.ComboRow(
-            title=_("Resolution"), model=Gtk.StringList.new(list(RESOLUTIONS)))
-        self.remote_resolution.set_selected(RESOLUTIONS.index(video["resolution"]))
-        self.remote_codec = Adw.ComboRow(
-            title=_("Video codec"), model=Gtk.StringList.new(list(CODECS)))
-        self.remote_codec.set_selected(CODECS.index(video["codec"]))
-        self.remote_fps_auto = Adw.SwitchRow(title=_("Match the display"),
-                                             subtitle=_("Frames per second = refresh rate of this screen"))
-        self.remote_fps_auto.set_active(video["fps_auto"])
-        self.remote_fps = Adw.SpinRow.new_with_range(*FPS_RANGE, 1)
-        self.remote_fps.set_title(_("Frames per second"))
-        self.remote_fps.set_value(video["fps"])
-        self.remote_fps_auto.bind_property("active", self.remote_fps, "sensitive",
-                                           GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN)
-        self.remote_bitrate = Adw.SpinRow.new_with_range(*BITRATE_RANGE, 1000)
-        self.remote_bitrate.set_title(_("Bitrate (kbps)"))
-        self.remote_bitrate.set_value(video["bitrate"])
-        self.remote_display_mode = Adw.ComboRow(
-            title=_("Window"),
-            model=Gtk.StringList.new([_("Borderless"), _("Fullscreen"), _("Windowed")]))
-        self.remote_display_mode.set_selected(DISPLAY_MODES.index(video["display_mode"]))
-        self.remote_audio = Adw.ComboRow(
-            title=_("Audio"),
-            model=Gtk.StringList.new([_("Client default"), _("Stereo"), _("5.1 surround"),
-                                      _("7.1 surround")]))
-        self.remote_audio.set_selected(AUDIO_CONFIGS.index(video["audio"]))
-        self.remote_vsync = Adw.SwitchRow(title=_("V-Sync"), subtitle=_("No tearing; adds a little latency"))
-        self.remote_vsync.set_active(video["vsync"])
-        self.remote_frame_pacing = Adw.SwitchRow(title=_("Frame pacing"),
-                                                 subtitle=_("Evenly spaced frames; needs V-Sync"))
-        self.remote_frame_pacing.set_active(getattr(game, "remote_frame_pacing", True))
-        self.remote_vsync.bind_property("active", self.remote_frame_pacing, "sensitive",
-                                        GObject.BindingFlags.SYNC_CREATE)
-        streaming = Adw.PreferencesGroup(title=_("Streaming"))
-        for row in (self.remote_resolution, self.remote_codec, self.remote_fps_auto, self.remote_fps, self.remote_bitrate,
-                    self.remote_vsync, self.remote_frame_pacing, self.remote_display_mode, self.remote_audio):
-            streaming.add(row)
-        group.get_ancestor(Adw.PreferencesPage).add(streaming)
 
         image_filter = Gtk.FileFilter(name=_("Images"))
 
@@ -235,11 +175,6 @@ class DetailsDialog(Adw.Dialog):
         final_name = self.name.get_text()
         final_developer = self.developer.get_text()
         final_executable = self.executable.get_text()
-        remote_app = self.remote_app.get_text().strip()
-        steam_id = self.remote_steam_id.get_text().strip()
-        if steam_id and not steam_id.isdigit():
-            create_dialog(self, _("Couldn't Apply Preferences"), _("The Steam game ID must be a number."))
-            return
 
         if not self.game:
             if final_name == "":
@@ -248,7 +183,7 @@ class DetailsDialog(Adw.Dialog):
                 )
                 return
 
-            if not final_executable and not remote_app:
+            if final_executable == "":
                 create_dialog(
                     self, _("Couldn't Add Game"), _("Executable cannot be empty.")
                 )
@@ -290,7 +225,7 @@ class DetailsDialog(Adw.Dialog):
                 )
                 return
 
-            if not final_executable and not remote_app:
+            if final_executable == "":
                 create_dialog(
                     self,
                     _("Couldn't Apply Preferences"),
@@ -301,18 +236,6 @@ class DetailsDialog(Adw.Dialog):
         self.game.name = final_name
         self.game.developer = final_developer or None
         self.game.executable = final_executable
-        self.game.remote_app = remote_app
-        self.game.remote_selection = f"steam:{steam_id}" if steam_id else ""
-        self.game.remote_status = ""
-        self.game.remote_relative_mouse = self.remote_relative_mouse.get_active()
-        self.game.remote_resolution = RESOLUTIONS[self.remote_resolution.get_selected()]
-        self.game.remote_codec = CODECS[self.remote_codec.get_selected()]
-        self.game.remote_fps = 0 if self.remote_fps_auto.get_active() else round(self.remote_fps.get_value())
-        self.game.remote_bitrate = round(self.remote_bitrate.get_value())
-        self.game.remote_display_mode = DISPLAY_MODES[self.remote_display_mode.get_selected()]
-        self.game.remote_audio = AUDIO_CONFIGS[self.remote_audio.get_selected()]
-        self.game.remote_vsync = self.remote_vsync.get_active()
-        self.game.remote_frame_pacing = self.remote_frame_pacing.get_active()
 
         if self.game.game_id in shared.win.game_covers.keys():
             shared.win.game_covers[self.game.game_id].animation = None
@@ -320,8 +243,6 @@ class DetailsDialog(Adw.Dialog):
         shared.win.game_covers[self.game.game_id] = self.game_cover
 
         if self.cover_changed:
-            # Elegida a mano: el catálogo del Home Lab ya no la reemplaza.
-            self.game.remote_cover_digest = "manual"
             save_cover(
                 self.game.game_id,
                 self.game_cover.path,
@@ -381,13 +302,15 @@ class DetailsDialog(Adw.Dialog):
         self.use_cover_file(path)
 
     def search_cover(self, *_args: Any) -> None:
-        kind, _sep, steam_id = self.remote_selection_value().partition(":")
-        CoverPicker(self.name.get_text().strip(), steam_id if kind == "steam" else "",
-                    self.use_cover_file).present(self)
+        CoverPicker(self.name.get_text().strip(), self.steam_id(), self.use_cover_file).present(self)
 
-    def remote_selection_value(self) -> str:
-        steam_id = self.remote_steam_id.get_text().strip()
-        return f"steam:{steam_id}" if steam_id.isdigit() else ""
+    def steam_id(self) -> str:
+        """The Steam app ID of an imported Steam game, to offer its own cover."""
+        if self.game and self.game.base_source == "steam":
+            app_id = self.game.game_id.rpartition("_")[2]
+            if app_id.isdigit():
+                return app_id
+        return ""
 
     def use_cover_file(self, path: str) -> None:
         """Show the image at path as the new cover (saved on Apply)."""

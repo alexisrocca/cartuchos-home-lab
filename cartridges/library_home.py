@@ -1,29 +1,24 @@
-"""Home Lab library: a carousel of 3D cartridges over the blurred cover of the
+"""Cartridge library: a carousel of 3D cartridges over the blurred cover of the
 selected game, a shelf to jump between games, an "all games" grid with the
-same backdrop, the Home Lab status, the launch screen and per-game settings.
+same backdrop, and a side panel with the selected game's details.
 
-The games, their data and the defaults come from the store and the settings;
-nothing here knows about specific games.
+It replaces the grid and the sidebar of Cartridges but keeps what they did:
+sources, search, sorting, hidden games, adding, importing, editing, hiding and
+removing. Games are launched by Cartridges itself, on this computer.
 """
 
 import logging
 import math
 import os
-import shlex
-import socket
-import subprocess
-from threading import Thread
 from time import time
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango
 
 from cartridges import shared
 from cartridges.cartridge_render import (HEIGHT_RATIO, Pose, cover_rect, draw_cartridge, point,
                                          rect, rgba, stops)
-from cartridges.home_lab_stages import STAGES
-from cartridges.remote_stream import (AUDIO_CONFIGS, BITRATE_RANGE, CODECS, DISPLAY_MODES,
-                                      FPS_RANGE, RESOLUTIONS, game_video, host_command)
+from cartridges.utils.relative_date import relative_date
 
 EASE = Adw.Easing.EASE_OUT_CUBIC
 
@@ -59,11 +54,34 @@ class Textures:
 TEXTURES = Textures()
 
 
-def library_games() -> list:
-    """Visible games, most recently played first."""
-    games = [game for game in shared.store
-             if not (game.removed or game.blacklisted or game.hidden)]
-    return sorted(games, key=lambda game: (-(game.last_played or 0), game.name.lower()))
+def sort_name(game) -> str:
+    return game.name.lower().removeprefix("the ")
+
+
+def sort_games(games: list, mode: str) -> list:
+    """The same orders as the Sort menu of Cartridges."""
+    games = sorted(games, key=sort_name)
+    if mode == "z-a":
+        return games[::-1]
+    if mode in ("newest", "oldest"):
+        return sorted(games, key=lambda game: game.added or 0, reverse=mode == "newest")
+    if mode == "last_played":
+        return sorted(games, key=lambda game: game.last_played or 0, reverse=True)
+    return games
+
+
+def matches(game, text: str) -> bool:
+    return not text or text in game.name.lower() or bool(game.developer and text in game.developer.lower())
+
+
+def shown_games(hidden: bool) -> list:
+    """Games of the library (or the hidden ones), before search and source."""
+    return [game for game in shared.store
+            if not (game.removed or game.blacklisted) and bool(game.hidden) == hidden]
+
+
+def source_name(source_id: str) -> str:
+    return shared.win.get_application().get_source_name(source_id)
 
 
 def last_played_text(timestamp: int) -> str:
@@ -77,20 +95,11 @@ def last_played_text(timestamp: int) -> str:
     return _("Played {} days ago").format(days)
 
 
-def origin_text(game) -> str:
-    kind, _sep, steam_id = (game.remote_selection or "").partition(":")
-    if kind == "steam" and steam_id:
-        return "Steam"
-    return "Wolf" if game.remote_app else game.source.split("_")[0].capitalize()
-
-
 def meta_text(game) -> str:
-    parts = []
-    if game.remote_app:
-        video = game_video(game)
-        fps = _("display FPS") if video["fps_auto"] else f"{video['fps']} FPS"
-        parts.append(f"{video['resolution']}p · {fps}")
-    parts += [origin_text(game), last_played_text(game.last_played)]
+    parts = [game.developer] if game.developer else []
+    if game.base_source != "imported":
+        parts.append(source_name(game.base_source))
+    parts.append(last_played_text(game.last_played))
     return "   ·   ".join(parts)
 
 
@@ -245,7 +254,8 @@ class Selection(GObject.Object):
         if current in games:
             self.index = games.index(current)
         else:
-            self.index = 0
+            # Se ocultó o quitó el elegido: queda el que estaba al lado.
+            self.index = max(0, min(self.index, len(games) - 1))
         self.position = float(self.index)
         self.emit("games-changed")
         self.emit("selected")
@@ -522,260 +532,59 @@ class CartridgeTile(Gtk.Widget):
                        self, self.get_scale_factor() * 1.25)
 
 
-# ------------------------------------------------------ estado del Home Lab
 
-class ServerStatus(Gtk.Box):
-    """“Home Lab encendido / apagado · Despertar”, as text in the header."""
+# --------------------------------------------------------- panel del juego
 
-    def __init__(self) -> None:
-        super().__init__(spacing=8, valign=Gtk.Align.CENTER)
-        self.add_css_class("home-server")
-        self.append(Gtk.Image.new_from_icon_name("network-server-symbolic"))
-        self.append(Gtk.Label(label="Home Lab", css_classes=["dim-label"]))
-        self.state = Gtk.Label()
-        self.append(self.state)
-        self.wake = Gtk.Button(label=_("Wake up"), css_classes=["flat", "home-link"])
-        self.wake.connect("clicked", self._wake)
-        self.append(self.wake)
-        self.mode = ""
-        self.waking_until = 0.0
-        self._set("unknown")
-        self.check()
-        GLib.timeout_add_seconds(10, self._tick)
+class GamePanel(Gtk.Box):
+    """The selected game: its data and what can be done with it."""
 
-    def _set(self, mode: str) -> None:
-        self.mode = mode
-        text = {"on": _("on"), "off": _("off"), "waking": _("waking up…"), "unknown": "…"}[mode]
-        self.state.set_label(text)
-        for css in ("on", "off", "waking"):
-            self.state.remove_css_class(css)
-        self.state.add_css_class(mode)
-        self.wake.set_visible(mode == "off")
-
-    def _tick(self) -> bool:
-        self.check()
-        return True
-
-    def check(self) -> None:
-        host = shared.schema.get_string("remote-host").strip()
-        port = shared.schema.get_int("remote-port")
-
-        def work() -> None:
-            try:
-                socket.create_connection((host, port), timeout=1.5).close()
-                up = True
-            except OSError:
-                up = False
-            GLib.idle_add(self._checked, up)
-
-        if host:
-            Thread(target=work, daemon=True).start()
-
-    def _checked(self, up: bool) -> None:
-        if up:
-            self._set("on")
-        elif time() < self.waking_until:
-            self._set("waking")
-        else:
-            self._set("off")
-
-    def _wake(self, *_args) -> None:
-        command = shared.schema.get_string("remote-wake-command").strip()
-        try:
-            argv = shlex.split(command)
-        except ValueError:
-            argv = []
-        if not argv:
-            shared.win.toast_overlay.add_toast(Adw.Toast.new(_("Configure a wake command in Preferences.")))
-            return
-        argv[0] = os.path.expanduser(argv[0])
-        self.waking_until = time() + 180
-        self._set("waking")
-
-        def work() -> None:
-            command_argv, env = host_command(argv)
-            subprocess.run(command_argv, env=env, capture_output=True, timeout=60, check=False)
-
-        Thread(target=work, daemon=True).start()
-        GLib.timeout_add_seconds(3, self._poll_waking)
-
-    def _poll_waking(self) -> bool:
-        self.check()
-        return self.mode == "waking" and time() < self.waking_until
-
-    def launching(self) -> None:
-        if self.mode != "on":
-            self.waking_until = time() + 180
-            self._set("waking")
-            GLib.timeout_add_seconds(3, self._poll_waking)
-
-
-# ------------------------------------------------------- ajustes del juego
-
-class GameSettings(Gtk.Box):
-    """Per-game streaming settings, saved as soon as they change."""
-
-    def __init__(self, on_edit: Callable) -> None:
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12, width_request=300)
+    def __init__(self, on_edit: Callable, on_hide: Callable, on_remove: Callable) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14, width_request=300)
         self.add_css_class("home-panel")
         self.game = None
-        self.loading = False
         self.title = Gtk.Label(xalign=0, wrap=True, css_classes=["title-3"])
+        self.developer = Gtk.Label(xalign=0, wrap=True, css_classes=["home-meta"])
         self.append(self.title)
-        group = Adw.PreferencesGroup()
-        self.resolution = Adw.ComboRow(title=_("Resolution"), model=Gtk.StringList.new(list(RESOLUTIONS)))
-        self.codec = Adw.ComboRow(title=_("Video codec"), model=Gtk.StringList.new(list(CODECS)))
-        self.fps_auto = Adw.SwitchRow(title=_("Match the display"),
-                                      subtitle=_("Frames per second = refresh rate of this screen"))
-        self.fps = Adw.SpinRow.new_with_range(*FPS_RANGE, 1)
-        self.fps.set_title(_("Frames per second"))
-        self.fps_auto.bind_property("active", self.fps, "sensitive",
-                                    GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN)
-        self.bitrate = Adw.SpinRow.new_with_range(*BITRATE_RANGE, 1000)
-        self.bitrate.set_title(_("Bitrate (kbps)"))
-        self.window_mode = Adw.ComboRow(title=_("Window"), model=Gtk.StringList.new(
-            [_("Borderless"), _("Fullscreen"), _("Windowed")]))
-        self.audio = Adw.ComboRow(title=_("Audio"), model=Gtk.StringList.new(
-            [_("Client default"), _("Stereo"), _("5.1 surround"), _("7.1 surround")]))
-        self.mouse = Adw.SwitchRow(title=_("Relative mouse"))
-        self.vsync = Adw.SwitchRow(title=_("V-Sync"), subtitle=_("No tearing; adds a little latency"))
-        self.frame_pacing = Adw.SwitchRow(title=_("Frame pacing"),
-                                          subtitle=_("Evenly spaced frames; needs V-Sync"))
-        self.vsync.bind_property("active", self.frame_pacing, "sensitive", GObject.BindingFlags.SYNC_CREATE)
-        for row in (self.resolution, self.codec, self.fps_auto, self.fps, self.bitrate, self.vsync,
-                    self.frame_pacing, self.window_mode, self.audio, self.mouse):
-            group.add(row)
-        for row in (self.resolution, self.codec, self.window_mode, self.audio):
-            row.connect("notify::selected", self._changed)
-        for row in (self.fps, self.bitrate):
-            row.connect("notify::value", self._changed)
-        self.mouse.connect("notify::active", self._changed)
-        self.fps_auto.connect("notify::active", self._changed)
-        self.vsync.connect("notify::active", self._changed)
-        self.frame_pacing.connect("notify::active", self._changed)
-        self.app_row = Adw.ActionRow(title=_("Wolf app"))
-        group.add(self.app_row)
-        self.append(group)
-        edit = Gtk.Button(label=_("Edit name, cover and more…"), css_classes=["flat"], halign=Gtk.Align.START)
+        self.append(self.developer)
+
+        facts = Gtk.Grid(column_spacing=14, row_spacing=6, margin_top=4)
+        self.facts = {}
+        for row, (key, label) in enumerate((("source", _("Source")), ("added", _("Added")),
+                                            ("played", _("Last played")))):
+            facts.attach(Gtk.Label(label=label, xalign=0, css_classes=["home-meta"]), 0, row, 1, 1)
+            value = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+            facts.attach(value, 1, row, 1, 1)
+            self.facts[key] = value
+        self.append(facts)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10)
+        edit = Gtk.Button(label=_("Edit"), css_classes=["home-ghost"])
         edit.connect("clicked", lambda *_: on_edit(self.game))
-        self.append(edit)
+        self.hide_button = Gtk.Button(css_classes=["home-ghost"])
+        self.hide_button.connect("clicked", lambda *_: on_hide(self.game))
+        remove = Gtk.Button(label=_("Remove"), css_classes=["home-ghost", "home-danger"])
+        remove.connect("clicked", lambda *_: on_remove(self.game))
+        search_menu = Gio.Menu()
+        for label, action in (("IGDB", "igdb_search"), ("SteamGridDB", "sgdb_search"),
+                              ("ProtonDB", "protondb_search"), ("Lutris", "lutris_search"),
+                              ("HowLongToBeat", "hltb_search")):
+            search_menu.append(label, f"app.{action}")
+        search = Gtk.MenuButton(label=_("Search on…"), menu_model=search_menu, css_classes=["home-ghost"])
+        for widget in (edit, self.hide_button, search, remove):
+            actions.append(widget)
+        self.append(actions)
 
     def show(self, game) -> None:
         self.game = game
         if game is None:
             return
-        self.loading = True
-        video = game_video(game)
         self.title.set_label(game.name)
-        self.resolution.set_selected(RESOLUTIONS.index(video["resolution"]))
-        self.codec.set_selected(CODECS.index(video["codec"]))
-        self.fps_auto.set_active(video["fps_auto"])
-        self.fps.set_value(video["fps"])
-        self.bitrate.set_value(video["bitrate"])
-        self.window_mode.set_selected(DISPLAY_MODES.index(video["display_mode"]))
-        self.audio.set_selected(AUDIO_CONFIGS.index(video["audio"]))
-        self.mouse.set_active(game.remote_relative_mouse)
-        self.vsync.set_active(game.remote_vsync)
-        self.frame_pacing.set_active(game.remote_frame_pacing)
-        self.app_row.set_subtitle(game.remote_app or "—")
-        self.loading = False
-
-    def _changed(self, *_args) -> None:
-        if self.loading or self.game is None:
-            return
-        game = self.game
-        game.remote_resolution = RESOLUTIONS[self.resolution.get_selected()]
-        game.remote_codec = CODECS[self.codec.get_selected()]
-        game.remote_fps = 0 if self.fps_auto.get_active() else round(self.fps.get_value())
-        game.remote_bitrate = round(self.bitrate.get_value())
-        game.remote_display_mode = DISPLAY_MODES[self.window_mode.get_selected()]
-        game.remote_audio = AUDIO_CONFIGS[self.audio.get_selected()]
-        game.remote_relative_mouse = self.mouse.get_active()
-        game.remote_vsync = self.vsync.get_active()
-        game.remote_frame_pacing = self.frame_pacing.get_active()
-        game.save()
-        shared.win.home.refresh_info()
-
-
-# ---------------------------------------------------------- lanzamiento ----
-
-class LaunchScreen(Gtk.Box):
-    """The cartridge turning slowly while the stages of the launch go by."""
-
-    def __init__(self, on_cancel: Callable) -> None:
-        super().__init__(spacing=36, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self.add_css_class("home-launch")
-        self.cart = SpinningCartridge()
-        self.append(self.cart)
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.CENTER, width_request=300)
-        self.title = Gtk.Label(xalign=0, wrap=True, css_classes=["title-2"])
-        self.stage = Gtk.Label(xalign=0, wrap=True, css_classes=["heading"])
-        self.detail = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label"])
-        self.spinner = Adw.Spinner(halign=Gtk.Align.START, width_request=22, height_request=22)
-        self.action = Gtk.Button(label=_("Cancel"), halign=Gtk.Align.START, css_classes=["pill"])
-        self.action.connect("clicked", lambda *_: on_cancel())
-        for widget in (self.title, self.spinner, self.stage, self.detail, self.action):
-            column.append(widget)
-        self.append(column)
-
-    def start(self, game) -> None:
-        self.cart.set_game(game)
-        self.title.set_label(game.name)
-        self.stage.set_label(_("Preparing…"))
-        self.detail.set_label("")
-        self.spinner.set_visible(True)
-        self.action.set_label(_("Cancel"))
-        self.stage.remove_css_class("error")
-
-    def event(self, key: str, detail: str) -> None:
-        if key in STAGES:
-            title, description = STAGES[key]
-            self.stage.set_label(title)
-            self.detail.set_label(description)
-
-    def failed(self, message: str) -> None:
-        self.spinner.set_visible(False)
-        self.stage.set_label(_("Could not open the game"))
-        self.stage.add_css_class("error")
-        self.detail.set_label(message)
-        self.action.set_label(_("Close"))
-
-
-class SpinningCartridge(Gtk.Widget):
-    __gtype_name__ = "HomeLabSpinningCartridge"
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.game = None
-        self.set_size_request(190, 300)
-        self.tick = 0
-        self.connect("map", lambda *_: self._start())
-        self.connect("unmap", lambda *_: self._stop())
-
-    def _start(self) -> None:
-        if not self.tick:
-            self.tick = self.add_tick_callback(self._tick)
-
-    def _stop(self) -> None:
-        if self.tick:
-            self.remove_tick_callback(self.tick)
-            self.tick = 0
-
-    def set_game(self, game) -> None:
-        self.game = game
-
-    def _tick(self, _widget, _clock) -> bool:
-        self.queue_draw()
-        return True
-
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        if self.game is None:
-            return
-        t = GLib.get_monotonic_time() / 1e6
-        pose = Pose(origin_x=self.get_width() / 2, origin_y=self.get_height() / 2, width=160, perspective=900,
-                    rot_y=math.sin(t * 1.25) * 18 - 3, y=-3 - math.sin(t * 2.5) * 3)
-        draw_cartridge(snapshot, pose, TEXTURES.get(self.game), self.game.name,
-                       self, self.get_scale_factor() * 1.25)
+        self.developer.set_label(game.developer or "")
+        self.developer.set_visible(bool(game.developer))
+        self.facts["source"].set_label(source_name(game.base_source))
+        self.facts["added"].set_label(relative_date(game.added) if game.added else "—")
+        self.facts["played"].set_label(relative_date(game.last_played) if game.last_played else _("Never"))
+        self.hide_button.set_label(_("Unhide") if game.hidden else _("Hide"))
 
 
 # --------------------------------------------------------------- vista -----
@@ -789,26 +598,58 @@ class LibraryHome(Adw.Bin):
         self.add_css_class("home")
         self.selection = Selection(self)
         self.refresh_pending = False
+        self.hidden = False
+        self.source = "all"
+        self.sources: list[str] = []
+        self.page = "carousel"
 
         view = Adw.ToolbarView(extend_content_to_top_edge=True)
         header = Adw.HeaderBar(css_classes=["flat", "home-header"])
         brand = Gtk.Label(label="CARTUCHOS", css_classes=["home-brand"])
         header.pack_start(brand)
-        self.server = ServerStatus()
-        header.pack_start(self.server)
+        self.source_list = Gtk.StringList()
+        self.source_picker = Gtk.DropDown(model=self.source_list, css_classes=["flat", "home-source"],
+                                          tooltip_text=_("Source"))
+        self.source_picker.connect("notify::selected", self._source_picked)
+        header.pack_start(self.source_picker)
+        self.hidden_badge = Gtk.Button(label=_("Hidden Games"), css_classes=["flat", "home-link"],
+                                       tooltip_text=_("Back to the library"), visible=False)
+        self.hidden_badge.connect("clicked", lambda *_: self.toggle_hidden())
+        header.pack_start(self.hidden_badge)
         header.set_title_widget(Gtk.Box())
+
         menu_model = Gio.Menu()
-        games_section = Gio.Menu()
-        games_section.append(_("Import from Home Lab"), "app.import_home_lab")
-        games_section.append(_("Show Hidden"), "win.show_hidden")
+        library_section = Gio.Menu()
+        sort_menu = Gio.Menu()
+        for label, target in ((_("A-Z"), "a-z"), (_("Z-A"), "z-a"), (_("Newest"), "newest"),
+                              (_("Oldest"), "oldest"), (_("Last Played"), "last_played")):
+            item = Gio.MenuItem.new(label, None)
+            item.set_action_and_target_value("win.sort_by", GLib.Variant("s", target))
+            sort_menu.append_item(item)
+        library_section.append_submenu(_("Sort"), sort_menu)
+        library_section.append(_("Show Hidden"), "win.show_hidden")
         app_section = Gio.Menu()
         app_section.append(_("Preferences"), "app.preferences")
         app_section.append(_("Keyboard Shortcuts"), "app.shortcuts")
         app_section.append(_("About Cartridges"), "app.about")
-        menu_model.append_section(None, games_section)
+        menu_model.append_section(None, library_section)
         menu_model.append_section(None, app_section)
-        menu = Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text=_("Main Menu"), menu_model=menu_model)
-        header.pack_end(menu)
+        self.menu = Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text=_("Main Menu"),
+                                   menu_model=menu_model)
+        header.pack_end(self.menu)
+
+        add_menu = Gio.Menu()
+        add_section = Gio.Menu()
+        add_section.append(_("Add Game"), "app.add_game")
+        import_section = Gio.Menu()
+        import_section.append(_("Import"), "app.import")
+        add_menu.append_section(None, add_section)
+        add_menu.append_section(None, import_section)
+        header.pack_end(Gtk.MenuButton(icon_name="list-add-symbolic", tooltip_text=_("Add Games"),
+                                       menu_model=add_menu))
+        self.search_button = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text=_("Search"))
+        header.pack_end(self.search_button)
+
         tabs = Gtk.Box(css_classes=["home-tabs"], spacing=18)
         self.tab_carousel = Gtk.ToggleButton(label=_("Carousel"), active=True, css_classes=["flat"])
         self.tab_all = Gtk.ToggleButton(label=_("All"), group=self.tab_carousel, css_classes=["flat"])
@@ -818,6 +659,19 @@ class LibraryHome(Adw.Bin):
         tabs.append(self.tab_all)
         header.pack_end(tabs)
         view.add_top_bar(header)
+
+        # Buscar: como en Cartridges, empezar a escribir abre la búsqueda.
+        self.search_entry = Gtk.SearchEntry(placeholder_text=_("Search"), width_chars=30)
+        self.search_entry.connect("search-changed", lambda *_: self.schedule_refresh())
+        self.search_entry.connect("activate", lambda *_: self.play.grab_focus())
+        self.search_bar = Gtk.SearchBar(child=self.search_entry, css_classes=["home-search"],
+                                        show_close_button=False)
+        self.search_bar.connect_entry(self.search_entry)
+        self.search_bar.set_key_capture_widget(self)
+        self.search_bar.bind_property("search-mode-enabled", self.search_button, "active",
+                                      GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+        self.search_bar.connect("notify::search-mode-enabled", self._search_mode)
+        view.add_top_bar(self.search_bar)
 
         overlay = Gtk.Overlay()
         self.backdrop = Backdrop()
@@ -832,14 +686,14 @@ class LibraryHome(Adw.Bin):
         carousel.append(self.coverflow)
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER, margin_top=6)
         self.title = Gtk.Label(css_classes=["home-title"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=40)
-        self.meta = Gtk.Label(css_classes=["home-meta"])
+        self.meta = Gtk.Label(css_classes=["home-meta"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=70)
         actions = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, margin_top=4)
         self.play = Gtk.Button(label=_("Play"), css_classes=["home-play"])
         self.play.connect("clicked", lambda *_: self.launch())
-        self.settings_button = Gtk.ToggleButton(label=_("Settings"), css_classes=["home-ghost"])
-        self.settings_button.connect("toggled", lambda button: self.panel.set_reveal_child(button.get_active()))
+        self.details_button = Gtk.ToggleButton(label=_("Details"), css_classes=["home-ghost"])
+        self.details_button.connect("toggled", lambda button: self.panel.set_reveal_child(button.get_active()))
         actions.append(self.play)
-        actions.append(self.settings_button)
+        actions.append(self.details_button)
         for widget in (self.title, self.meta, actions):
             info.append(widget)
         carousel.append(info)
@@ -857,22 +711,17 @@ class LibraryHome(Adw.Bin):
         scroller.set_child(self.grid)
         self.stack.add_named(scroller, "all")
 
-        # Lanzamiento.
-        self.launch_screen = LaunchScreen(self._cancel_or_close)
-        self.stack.add_named(self.launch_screen, "launch")
-
-        # Ajustes del juego, desde la derecha.
+        # El juego elegido, desde la derecha.
         self.panel = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT, transition_duration=380,
                                   halign=Gtk.Align.END, valign=Gtk.Align.FILL)
         panel_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, css_classes=["home-panel-scroll"])
-        self.settings = GameSettings(self._edit)
-        panel_scroll.set_child(self.settings)
+        self.details = GamePanel(self._edit, self._toggle_game_hidden, self._remove)
+        panel_scroll.set_child(self.details)
         self.panel.set_child(panel_scroll)
         self.panel.connect("notify::reveal-child", self._panel_toggled)
         overlay.add_overlay(self.panel)
 
-        self.empty = Adw.StatusPage(icon_name="network-server-symbolic", title=_("No games yet"),
-                                    description=_("Use Import from Home Lab in the main menu."))
+        self.empty = Adw.StatusPage(css_classes=["home-status"])
         self.stack.add_named(self.empty, "empty")
 
         view.set_content(overlay)
@@ -884,8 +733,6 @@ class LibraryHome(Adw.Bin):
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
-        self.page = "carousel"
-        self.launching_game = None
 
     # -- datos --
     def schedule_refresh(self) -> None:
@@ -895,7 +742,12 @@ class LibraryHome(Adw.Bin):
 
     def refresh(self) -> bool:
         self.refresh_pending = False
-        games = library_games()
+        base = shown_games(self.hidden)
+        self._update_sources(base)
+        text = self.search_entry.get_text().lower()
+        games = sort_games([game for game in base
+                            if matches(game, text) and self.source in ("all", game.base_source)],
+                           self.window.sort_state)
         if [g.game_id for g in games] != [g.game_id for g in self.selection.games]:
             self.selection.set_games(games)
             self._fill_grid()
@@ -904,11 +756,48 @@ class LibraryHome(Adw.Bin):
             self.coverflow.queue_draw()
             self.shelf.queue_draw()
         self.refresh_info()
-        if not games and self.page != "launch":
+        if not games:
+            self._show_empty(bool(base))
+            self.panel.set_reveal_child(False)
             self.stack.set_visible_child_name("empty")
         elif self.stack.get_visible_child_name() == "empty":
             self.stack.set_visible_child_name(self.page)
+        self.play.set_sensitive(bool(games))
         return False
+
+    def _show_empty(self, filtered: bool) -> None:
+        if filtered:
+            icon, title, description = "system-search-symbolic", _("No Games Found"), _("Try a different search")
+        elif self.hidden:
+            icon, title, description = ("view-conceal-symbolic", _("No Hidden Games"),
+                                        _("Games you hide will appear here"))
+        else:
+            icon, title, description = ("applications-games-symbolic", _("No Games"),
+                                        _("Use the + button to add games"))
+        self.empty.set_icon_name(icon)
+        self.empty.set_title(title)
+        self.empty.set_description(description)
+
+    def _update_sources(self, games: list) -> None:
+        """The source picker lists the sources that have games, the biggest first."""
+        counts: dict[str, int] = {}
+        for game in games:
+            counts[game.base_source] = counts.get(game.base_source, 0) + 1
+        sources = ["all"] + sorted(counts, key=lambda source: (-counts[source], source_name(source).lower()))
+        if sources != self.sources:
+            self.sources = sources
+            selected = self.source if self.source in sources else "all"
+            self.source = "all"   # mientras se rearma la lista, sin filtrar
+            self.source_list.splice(0, self.source_list.get_n_items(), [source_name(s) for s in sources])
+            self.source_picker.set_selected(sources.index(selected))
+            self.source = selected
+        self.source_picker.set_visible(len(sources) > 2 or self.source != "all")
+
+    def _source_picked(self, *_args) -> None:
+        index = self.source_picker.get_selected()
+        if 0 <= index < len(self.sources) and self.sources[index] != self.source:
+            self.source = self.sources[index]
+            self.schedule_refresh()
 
     def _fill_grid(self) -> None:
         while child := self.grid.get_first_child():
@@ -929,15 +818,16 @@ class LibraryHome(Adw.Bin):
         self.title.set_label(game.name)
         self.meta.set_label(meta_text(game))
         if self.panel.get_reveal_child():
-            self.settings.show(game)
+            self.details.show(game)
 
     def _selected(self) -> None:
         game = self.selection.game
         if game is None:
+            self.backdrop.set_texture(None)
             return
         self.backdrop.set_texture(TEXTURES.get(game))
         self.refresh_info()
-        self.settings.show(game)
+        self.details.show(game)
         self.window.active_game = game
 
     # -- páginas --
@@ -945,12 +835,36 @@ class LibraryHome(Adw.Bin):
         self.page = name
         if name == "all":
             self.panel.set_reveal_child(False)
-        self.stack.set_visible_child_name(name)
+        if self.selection.games:
+            self.stack.set_visible_child_name(name)
         (self.tab_all if name == "all" else self.tab_carousel).set_active(True)
         if name == "carousel":
             game = self.selection.game
             if game:
                 self.backdrop.set_texture(TEXTURES.get(game))
+
+    def toggle_hidden(self) -> None:
+        """Show the hidden games instead of the library, or go back."""
+        self.hidden = not self.hidden
+        self.hidden_badge.set_visible(self.hidden)
+        self.source = "all"
+        self.sources = []
+        self.search_bar.set_search_mode(False)
+        self.schedule_refresh()
+
+    def toggle_search(self) -> None:
+        self.search_bar.set_search_mode(not self.search_bar.get_search_mode())
+
+    def search(self, text: str) -> None:
+        self.search_bar.set_search_mode(True)
+        self.search_entry.set_text(text)
+
+    def _search_mode(self, *_args) -> None:
+        if self.search_bar.get_search_mode():
+            self.search_entry.grab_focus()
+        else:
+            self.search_entry.set_text("")
+            self.play.grab_focus()
 
     def _grid_hover(self, game) -> None:
         self.backdrop.set_texture(TEXTURES.get(game))
@@ -962,78 +876,56 @@ class LibraryHome(Adw.Bin):
 
     def _panel_toggled(self, *_args) -> None:
         shown = self.panel.get_reveal_child()
-        if self.settings_button.get_active() != shown:
-            self.settings_button.set_active(shown)
+        if self.details_button.get_active() != shown:
+            self.details_button.set_active(shown)
         if shown:
-            self.settings.show(self.selection.game)
+            self.details.show(self.selection.game)
 
+    # -- acciones sobre el juego --
     def _edit(self, game) -> None:
         if game is None:
             return
         from cartridges.details_dialog import DetailsDialog  # pylint: disable=import-outside-toplevel
         DetailsDialog(game).present(self.window)
 
-    # -- jugar --
+    def _toggle_game_hidden(self, game) -> None:
+        if game is not None:
+            game.toggle_hidden()
+
+    def _remove(self, game) -> None:
+        if game is not None:
+            game.remove_game()
+
     def launch(self) -> None:
         game = self.selection.game
         if game is not None:
             game.launch()
-
-    def launch_started(self, game) -> None:
-        self.launching_game = game
-        self.panel.set_reveal_child(False)
-        self.launch_screen.start(game)
-        self.backdrop.set_texture(TEXTURES.get(game))
-        self.stack.set_visible_child_name("launch")
-        self.server.launching()
-
-    def launch_event(self, key: str, detail: str) -> None:
-        if self.launching_game is None:
-            return
-        if key == "error":
-            self.launch_screen.failed(detail)
-        elif key == "video":
-            self._close_launch()
-        else:
-            self.launch_screen.event(key, detail)
-
-    def launch_finished(self, error: Optional[str]) -> None:
-        if self.launching_game is None:
-            return
-        if error:
-            self.launch_screen.failed(error)
-        else:
-            self._close_launch()
-
-    def _close_launch(self) -> None:
-        self.launching_game = None
-        self.server.check()
-        self.stack.set_visible_child_name(self.page)
-        self.schedule_refresh()
-
-    def _cancel_or_close(self) -> None:
-        progress = self.window.remote_progress
-        if progress.pending:
-            progress.cancel()
-        self._close_launch()
 
     # -- teclado --
     def _key(self, _controller, keyval: int, _code: int, state: Gdk.ModifierType) -> bool:
         if state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
             return False
         focus = self.window.get_focus()
+        if focus and focus.is_ancestor(self.search_bar):
+            if keyval in (Gdk.KEY_Down, Gdk.KEY_Tab):
+                self.play.grab_focus()
+                return True
+            return False   # Escape la cierra la propia barra
         if isinstance(focus, (Gtk.Text, Gtk.SpinButton)) or (focus and focus.is_ancestor(self.panel)):
             if keyval == Gdk.KEY_Escape:
                 self.panel.set_reveal_child(False)
+                self.play.grab_focus()
                 return True
             return False
         if keyval == Gdk.KEY_Escape:
-            if self.stack.get_visible_child_name() == "launch":
-                self._cancel_or_close()
-            elif self.panel.get_reveal_child():
+            if self.panel.get_reveal_child():
                 self.panel.set_reveal_child(False)
+            elif self.search_bar.get_search_mode():
+                self.search_bar.set_search_mode(False)
             elif self.page == "all":
                 self.show_page("carousel")
+            elif self.hidden:
+                self.toggle_hidden()
             else:
                 return False
             return True
@@ -1045,8 +937,6 @@ class LibraryHome(Adw.Bin):
             self.selection.go(self.selection.index + 1)
         elif keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             self.launch()
-        elif keyval in (Gdk.KEY_e, Gdk.KEY_E):
-            self.panel.set_reveal_child(not self.panel.get_reveal_child())
         else:
             return False
         return True

@@ -64,17 +64,11 @@ class SgdbHelper:
 
     def get_game_id(self, game: Game) -> Any:
         """Get grid results for a game. Can raise an exception."""
-        kind, _sep, steam_id = getattr(game, "remote_selection", "").partition(":")
-        if kind == "steam" and steam_id.isdigit():
-            # Home Lab games with a Steam ID: exact match instead of a name search.
-            uri = f"{self.base_url}games/steam/{steam_id}"
-        else:
-            uri = f"{self.base_url}search/autocomplete/{game.name}"
+        uri = f"{self.base_url}search/autocomplete/{game.name}"
         res = requests.get(uri, headers=self.auth_headers, timeout=5)
         match res.status_code:
             case 200:
-                data = res.json()["data"]
-                return (data if isinstance(data, dict) else data[0])["id"]
+                return res.json()["data"][0]["id"]
             case 401:
                 raise SgdbAuthError(res.json()["errors"][0])
             case 404:
@@ -108,14 +102,6 @@ class SgdbHelper:
         use_sgdb = shared.schema.get_boolean("sgdb")
         if not use_sgdb or game.blacklisted:
             return
-
-        # Home Lab games: the catalog provides the art. SteamGridDB is only a
-        # fallback for Steam games without it, and never searches by name
-        # (it matched "Desktop" to Desktop Dungeons).
-        if getattr(game, "remote_app", ""):
-            kind, _sep, steam_id = game.remote_selection.partition(":")
-            if game.remote_cover_digest or not (kind == "steam" and steam_id.isdigit()):
-                return
 
         image_trunk = shared.covers_dir / game.game_id
         still = image_trunk.with_suffix(".tiff")

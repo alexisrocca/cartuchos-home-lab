@@ -3,7 +3,7 @@ option(
   type: 'combo',
   choices: [
     'release',
-    'home-lab',
+    'cartuchos',
     'development',
   ],
   value: 'release'

@@ -19,13 +19,9 @@
 
 import json
 import lzma
-import logging
 import os
-import re
 import shlex
-import socket
 import sys
-from threading import Thread
 from time import time
 from typing import Any, Optional
 from urllib.parse import quote
@@ -39,8 +35,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from cartridges import shared
-from cartridges.remote_catalog import fetch_catalog, merge_catalog
-from cartridges.remote_migration import migrate_library
+from cartridges.library_migration import migrate_library
 from cartridges.details_dialog import DetailsDialog
 from cartridges.game import Game
 from cartridges.importer.bottles_source import BottlesSource
@@ -140,7 +135,7 @@ class CartridgesApplication(Adw.Application):
         win = self.props.active_window  # pylint: disable=no-member
         if not win:
             shared.win = win = CartridgesWindow(application=self)
-            if shared.schema.get_boolean("remote-fullscreen"):
+            if shared.schema.get_boolean("fullscreen"):
                 win.fullscreen()
 
         # Save window geometry
@@ -168,7 +163,6 @@ class CartridgesApplication(Adw.Application):
         shared.store.add_manager(SteamAPIManager())
         shared.store.add_manager(SgdbManager())
         shared.store.toggle_manager_in_pipelines(FileManager, True)
-        self.sync_home_lab_catalog()
 
         # Create actions
         self.create_actions(
@@ -181,7 +175,6 @@ class CartridgesApplication(Adw.Application):
                 ("edit_game",),
                 ("add_game", ("<primary>n",)),
                 ("import", ("<primary>i",)),
-                ("import_home_lab",),
                 ("remove_game_details_view", ("Delete",)),
                 ("remove_game",),
                 ("igdb_search",),
@@ -210,9 +203,8 @@ class CartridgesApplication(Adw.Application):
         shared.win.on_sort_action(sort_action, sort_mode)
 
         if self.init_search_term:  # For command line activation
-            shared.win.search_bar.set_search_mode(True)
-            shared.win.search_entry.set_text(self.init_search_term)
-            shared.win.search_entry.set_position(-1)
+            shared.win.home.search(self.init_search_term)
+            shared.win.home.search_entry.set_position(-1)
 
         shared.win.present()
 
@@ -272,8 +264,6 @@ class CartridgesApplication(Adw.Application):
             name = _("All Games")
         elif source_id == "imported":
             name = _("Added")
-        elif source_id == "homelab":
-            name = _("Home Lab")
         else:
             try:
                 name = globals()[f"{source_id.split('_')[0].title()}Source"].name
@@ -392,68 +382,6 @@ class CartridgesApplication(Adw.Application):
             shared.importer.add_source(RetroarchSource())
 
         shared.importer.run()
-
-    def on_import_home_lab_action(self, action, _parameter) -> None:
-        destination = shared.schema.get_string("remote-ssh-host").strip()
-        if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,253}", destination):
-            self.show_catalog_notice(_("Set the Home Lab SSH destination in Preferences."))
-            return
-        action.set_enabled(False)
-        self.show_catalog_notice(_("Retrieving games from the Home Lab…"))
-        Thread(target=self.fetch_home_lab_catalog, args=(action, destination), daemon=True).start()
-
-    def fetch_home_lab_catalog(self, action, destination) -> None:
-        try:
-            entries = fetch_catalog(destination)
-        except (RuntimeError, ValueError) as error:
-            GLib.idle_add(self.finish_home_lab_import, action, destination, None, str(error))
-        else:
-            GLib.idle_add(self.finish_home_lab_import, action, destination, entries, None)
-
-    def finish_home_lab_import(self, action, destination, entries, error) -> None:
-        action.set_enabled(True)
-        if destination != shared.schema.get_string("remote-ssh-host").strip():
-            return
-        if error:
-            self.show_catalog_notice(error)
-            return
-        count = merge_catalog(destination, entries)
-        if count:
-            self.show_catalog_notice(ngettext(
-                "Home Lab catalog updated ({} game).",
-                "Home Lab catalog updated ({} games).", count,
-            ).format(count))
-        else:
-            self.show_catalog_notice(_("The Home Lab catalog is empty."))
-
-    def sync_home_lab_catalog(self) -> None:
-        """At startup, refresh the Home Lab games (new apps, covers) in the
-        background, but only if Wolf already answers: never wake the server
-        just for this. Quiet unless something fails after it answered."""
-        host = shared.schema.get_string("remote-host").strip()
-        port = shared.schema.get_int("remote-port")
-        destination = shared.schema.get_string("remote-ssh-host").strip()
-        if not host or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,253}", destination):
-            return
-
-        def work() -> None:
-            try:
-                socket.create_connection((host, port), timeout=1.5).close()
-            except OSError:
-                return
-            try:
-                entries = fetch_catalog(destination)
-            except (RuntimeError, ValueError) as error:
-                logging.warning("Home Lab catalog sync failed: %s", error)
-                return
-            GLib.idle_add(lambda: merge_catalog(destination, entries) and False)
-
-        Thread(target=work, daemon=True).start()
-
-    def show_catalog_notice(self, message) -> None:
-        toast = Adw.Toast.new(message)
-        toast.set_use_markup(False)
-        shared.win.toast_overlay.add_toast(toast)
 
     def on_remove_game_action(self, *_args: Any) -> None:
         shared.win.active_game.remove_game()

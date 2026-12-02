@@ -772,9 +772,6 @@ msgstr "Verifique su clave API en las preferencias"
 #~ msgid "Directory to use when importing game covers"
 #~ msgstr "Directorio para usar al importar las carátulas de los juegos"
 
-#~ msgid "Details"
-#~ msgstr "Detalles"
-
 #~ msgid "No new games were found on your system."
 #~ msgstr "No se encontraron nuevos juegos en tú sistema."
 
@@ -1190,3 +1187,21 @@ msgstr "Cuadros parejos, sin tirones; necesita V-Sync"
 
 msgid "display FPS"
 msgstr "FPS de la pantalla"
+
+msgid "Add Games"
+msgstr "Agregar juegos"
+
+msgid "Back to the library"
+msgstr "Volver a la biblioteca"
+
+msgid "Details"
+msgstr "Detalles"
+
+msgid "Last played"
+msgstr "Última vez"
+
+msgid "Search on…"
+msgstr "Buscar en…"
+
+msgid "Source"
+msgstr "Origen"

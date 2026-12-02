@@ -17,7 +17,6 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import logging
 import shlex
 from pathlib import Path
 from time import time
@@ -26,7 +25,6 @@ from typing import Any, Optional
 from gi.repository import Adw, GObject, Gtk
 
 from cartridges import shared
-from cartridges.remote_stream import StreamSettings
 from cartridges.game_cover import GameCover
 from cartridges.utils.run_executable import run_executable
 
@@ -46,27 +44,6 @@ class Game(Gtk.Box):
     menu_revealer = Gtk.Template.Child()
     game_options = Gtk.Template.Child()
     hidden_game_options = Gtk.Template.Child()
-
-    remote_catalog_id: str = ""
-    remote_catalog_game_id: str = ""
-    remote_app: str = ""
-    remote_selection: str = ""
-    remote_status: str = ""
-    remote_relative_mouse: bool = False
-    # Transmisión por juego; vacío o 0 usa el valor por omisión del esquema.
-    remote_resolution: str = ""
-    remote_codec: str = ""
-    remote_fps: int = 0
-    remote_bitrate: int = 0
-    remote_display_mode: str = ""
-    remote_audio: str = ""
-    # Sincronía con la pantalla del cliente (Hestia): V-Sync evita cortes en
-    # la imagen; frame pacing reparte los cuadros parejos (solo con V-Sync).
-    remote_vsync: bool = True
-    remote_frame_pacing: bool = True
-    # sha256 de la carátula que puso el catálogo del Home Lab; "manual" si el
-    # usuario eligió otra (entonces el catálogo no la pisa).
-    remote_cover_digest: str = ""
 
     loading: int = 0
     filtered: bool = False
@@ -135,19 +112,6 @@ class Game(Gtk.Box):
         shared.win.toast_overlay.add_toast(toast)
 
     def launch(self) -> None:
-        if self.remote_app:
-            if getattr(shared.win, "home", None) is not None:
-                shared.win.home.launch_started(self)
-            else:
-                shared.win.show_details_page(self)
-            try:
-                shared.win.remote_progress.start(self, StreamSettings.from_game(self))
-            except Exception as error:  # pylint: disable=broad-exception-caught
-                # Que nunca quede en "Preparando…" sin decir qué pasó.
-                logging.exception("Could not start %s", self.name)
-                if getattr(shared.win, "home", None) is not None:
-                    shared.win.home.launch_finished(str(error) or type(error).__name__)
-            return
         self.last_played = int(time())
         self.save()
         self.update()

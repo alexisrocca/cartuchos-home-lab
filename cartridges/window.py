@@ -24,7 +24,6 @@ from typing import Any, Optional
 
 from cartridges import shared
 from cartridges.library_home import LibraryHome
-from cartridges.remote_progress import LaunchProgress
 from cartridges.game import Game
 from cartridges.game_cover import GameCover
 from cartridges.utils.relative_date import relative_date
@@ -149,8 +148,6 @@ class CartridgesWindow(Adw.ApplicationWindow):
                 Gtk.Image.new_from_icon_name(
                     "user-desktop-symbolic"
                     if (split_id := source_id.split("_")[0]) == "desktop"
-                    else "network-server-symbolic"
-                    if split_id == "homelab"
                     else f"{split_id}-source-symbolic"
                 )
             )
@@ -166,7 +163,7 @@ class CartridgesWindow(Adw.ApplicationWindow):
 
             row.append(
                 games_no_label := Gtk.Label(
-                    label=games_no,
+                    label=str(games_no),
                     hexpand=True,
                     halign=Gtk.Align.END,
                 )
@@ -247,14 +244,12 @@ class CartridgesWindow(Adw.ApplicationWindow):
         if shared.PROFILE == "development":
             self.add_css_class("devel")
 
-        # La biblioteca del Home Lab reemplaza la grilla y la barra lateral.
+        # La biblioteca de cartuchos reemplaza la grilla y la barra lateral.
         self.home = LibraryHome(self)
         self.library_page.set_child(self.home)
         self.home.schedule_refresh()
-        # El que abre los juegos del Home Lab. Antes se creaba al abrir la
-        # página de detalles, que la biblioteca nueva ya no abre: sin esto,
-        # Jugar quedaba en "Preparando…" para siempre.
-        self.remote_progress = LaunchProgress(self)
+        # La búsqueda vieja ya no está en pantalla: que no se lleve lo que se escribe.
+        self.search_bar.set_key_capture_widget(None)
 
         # Connect search entries
         self.search_bar.connect_entry(self.search_entry)
@@ -411,7 +406,6 @@ class CartridgesWindow(Adw.ApplicationWindow):
             self.set_focus(self.details_view_play_button)
 
         self.set_details_view_opacity()
-        self.remote_progress.refresh()
 
     def set_details_view_opacity(self, *_args: Any) -> None:
         if self.navigation_view.get_visible_page() != self.details_page:
@@ -470,34 +464,22 @@ class CartridgesWindow(Adw.ApplicationWindow):
         self.navigation_view.pop_to_page(self.library_page)
 
     def on_show_hidden_action(self, *_args: Any) -> None:
-        if self.navigation_view.get_visible_page() == self.hidden_library_page:
-            return
-
-        self.navigation_view.push(self.hidden_library_page)
+        # Los ocultos se ven en la misma biblioteca de cartuchos.
+        self.home.toggle_hidden()
 
     def on_sort_action(self, action: Gio.SimpleAction, state: GLib.Variant) -> None:
         action.set_state(state)
         self.sort_state = str(state).strip("'")
         self.library.invalidate_sort()
+        if getattr(self, "home", None) is not None:
+            self.home.schedule_refresh()
 
         shared.state_schema.set_string("sort-mode", self.sort_state)
 
     def on_toggle_search_action(self, *_args: Any) -> None:
+        # La biblioteca de cartuchos tiene su propia búsqueda.
         if self.navigation_view.get_visible_page() == self.library_page:
-            search_bar = self.search_bar
-            search_entry = self.search_entry
-        elif self.navigation_view.get_visible_page() == self.hidden_library_page:
-            search_bar = self.hidden_search_bar
-            search_entry = self.hidden_search_entry
-        else:
-            return
-
-        search_bar.set_search_mode(not (search_mode := search_bar.get_search_mode()))
-
-        if not search_mode:
-            self.set_focus(search_entry)
-
-        search_entry.set_text("")
+            self.home.toggle_search()
 
     def show_details_page_search(self, widget: Gtk.Widget) -> None:
         library = (
@@ -545,7 +527,7 @@ class CartridgesWindow(Adw.ApplicationWindow):
 
     def on_open_menu_action(self, *_args: Any) -> None:
         if self.navigation_view.get_visible_page() == self.library_page:
-            self.primary_menu_button.popup()
+            self.home.menu.popup()
         elif self.navigation_view.get_visible_page() == self.hidden_library_page:
             self.hidden_primary_menu_button.popup()
 
