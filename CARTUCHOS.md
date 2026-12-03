@@ -3,7 +3,9 @@
 Cartridges 2.13.1 with the look of Cartuchos Home Lab and no game server:
 games run on this computer, exactly as in Cartridges. Install the bundle from
 GitHub Releases with `flatpak install --user Cartuchos-x86_64.flatpak`
-(install the GNOME 49 runtime from Flathub if prompted).
+(install the GNOME 49 runtime from Flathub if prompted). On Windows, run the
+`Cartuchos Windows.exe` installer; that build is in English only, like
+Cartridges for Windows, and shares its library folder.
 
 The library is a carousel of 3D cartridges over the blurred cover of the
 selected game, with a shelf to jump between games and an **All** tab with

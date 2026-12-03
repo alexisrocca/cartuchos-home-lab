@@ -1,0 +1,71 @@
+name: Cartuchos
+on:
+  push:
+    branches: [sin-servidor]
+    tags: ['cartuchos-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6.5
+        with:
+          bundle: Cartuchos-x86_64.flatpak
+          manifest-path: build-aux/flatpak/io.github.alexisrocca.Cartuchos.json
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita mingw-w64-ucrt-x86_64-python-gobject mingw-w64-ucrt-x86_64-python-yaml mingw-w64-ucrt-x86_64-python-requests mingw-w64-ucrt-x86_64-python-pillow mingw-w64-ucrt-x86_64-desktop-file-utils mingw-w64-ucrt-x86_64-ca-certificates mingw-w64-ucrt-x86_64-meson git
+
+      - name: Compile
+        shell: msys2 {0}
+        run: |
+          meson setup _build -Dprofile=cartuchos
+          ninja -C _build install
+          pacman --noconfirm -Rs mingw-w64-ucrt-x86_64-desktop-file-utils mingw-w64-ucrt-x86_64-meson git
+
+      - name: Test
+        shell: msys2 {0}
+        run: |
+          set +e
+          timeout 5 cartridges; [ "$?" -eq "124" ]
+
+      - name: Inno Setup
+        run: iscc ".\_build\build-aux\windows\Cartridges.iss"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cartuchos-Windows
+          path: _build/build-aux/windows/Output/Cartuchos Windows.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/cartuchos-v')
+    needs: [flatpak, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*'
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Cartuchos-x86_64.flatpak "Cartuchos Windows.exe" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

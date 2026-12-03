@@ -1,23 +1,23 @@
-#define MyAppName "Cartridges"
+#define MyAppName "Cartuchos"
 #define MyAppVersion "@VERSION@"
-#define MyAppPublisher "kramo"
-#define MyAppURL "https://apps.gnome.org/Cartridges/"
+#define MyAppPublisher "Alexis Rocca"
+#define MyAppURL "https://github.com/alexisrocca/cartuchos-home-lab"
 #define MyAppExeName "pythonw.exe"
 
 [Setup]
-AppId={{BC3F8D32-4BDC-4715-B149-D79F589CD7F0}
+AppId={{F2BA3A59-5C2A-41E1-B3A1-6D63A172117F}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-AppSupportURL=https://git.kramo.page/cartridges/issues
+AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf64}\{#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\..\..\LICENSE
 PrivilegesRequiredOverridesAllowed=dialog
-OutputBaseFilename=Cartridges Windows
+OutputBaseFilename=Cartuchos Windows
 SetupIconFile=..\..\..\build-aux\windows\icon.ico
 Compression=lzma
 SolidCompression=yes
